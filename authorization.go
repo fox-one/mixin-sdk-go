@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/fox-one/mixin-sdk-go/v3/mixinnet"
-	"github.com/gorilla/websocket"
 )
 
 type Authorization struct {
@@ -48,19 +48,17 @@ func (c *Client) Authorize(ctx context.Context, authorizationID string, scopes [
 }
 
 func RequestAuthorization(ctx context.Context, clientID string, scopes []string, challenge string) (*Authorization, error) {
-	dialer := &websocket.Dialer{
-		Subprotocols:   []string{"Mixin-OAuth-1"},
-		ReadBufferSize: 1024,
-	}
-
-	conn, _, err := dialer.Dial(blazeURL, nil)
+	conn, _, err := websocket.Dial(ctx, blazeURL, &websocket.DialOptions{
+		Subprotocols: []string{"Mixin-OAuth-1"},
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	defer conn.Close()
+	defer conn.CloseNow()
+	conn.SetReadLimit(-1)
 
-	if err := writeMessage(conn, "REFRESH_OAUTH_CODE", map[string]any{
+	if err := writeMessage(ctx, conn, "REFRESH_OAUTH_CODE", map[string]any{
 		"client_id":      clientID,
 		"scope":          strings.Join(scopes, " "),
 		"code_challenge": challenge,
@@ -68,8 +66,9 @@ func RequestAuthorization(ctx context.Context, clientID string, scopes []string,
 		return nil, err
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
-	_, r, err := conn.NextReader()
+	ctx, cancel := context.WithTimeout(ctx, pongWait)
+	defer cancel()
+	_, r, err := conn.Reader(ctx)
 	if err != nil {
 		return nil, err
 	}

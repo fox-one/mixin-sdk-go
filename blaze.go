@@ -1,16 +1,16 @@
 package mixin
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -87,30 +87,29 @@ type BlazeListener interface {
 	OnMessage(ctx context.Context, msg *MessageView, userID string) error
 }
 
-type BlazeOption func(dialer *websocket.Dialer)
+type BlazeOption func(*websocket.DialOptions)
 
 func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...BlazeOption) error {
-	conn, err := connectMixinBlaze(c, opts...)
+	// The pong callback runs synchronously in Reader, including while reading the body.
+	var readTimer *time.Timer
+	conn, err := connectMixinBlaze(ctx, c, func() { readTimer.Reset(pongWait) }, opts...)
 	if err != nil {
 		return err
 	}
 
-	defer conn.Close()
+	defer conn.CloseNow()
 
 	b := &blazeHandler{
 		Client: c,
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
-	conn.SetPongHandler(func(s string) error {
-		return conn.SetReadDeadline(time.Now().Add(pongWait))
-	})
-
-	if err = writeMessage(conn, "LIST_PENDING_MESSAGES", nil); err != nil {
+	if err = writeMessage(ctx, conn, "LIST_PENDING_MESSAGES", nil); err != nil {
 		return fmt.Errorf("write LIST_PENDING_MESSAGES failed: %w", err)
 	}
 
-	g, ctx := errgroup.WithContext(ctx)
+	heartbeatCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	g, ctx := errgroup.WithContext(heartbeatCtx)
 
 	g.Go(func() error {
 		return tick(ctx, conn)
@@ -126,22 +125,14 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 			message      MessageView
 		)
 
+		readTimer = time.AfterFunc(pongWait, func() { cancel(context.DeadlineExceeded) })
+		defer readTimer.Stop()
+
 		for {
-			_ = conn.SetReadDeadline(time.Now().Add(pongWait))
-			typ, r, err := conn.NextReader()
+			readTimer.Reset(pongWait)
+			err := readBinaryBlazeMessage(ctx, conn, &blazeMessage)
+			readTimer.Stop()
 			if err != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return ctxErr
-				}
-
-				return err
-			}
-
-			if typ != websocket.BinaryMessage {
-				return fmt.Errorf("invalid message type %d", typ)
-			}
-
-			if err := parseBlazeMessage(r, &blazeMessage); err != nil {
 				return err
 			}
 
@@ -191,53 +182,27 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 		}
 	})
 
-	return g.Wait()
-}
-
-func connectMixinBlaze(s Signer, opts ...BlazeOption) (*websocket.Conn, error) {
-	sig := SignRaw("GET", "/", nil)
-	token := s.SignToken(sig, newRequestID(), time.Minute)
-	header := make(http.Header)
-	header.Add("Authorization", "Bearer "+token)
-
-	dialer := &websocket.Dialer{
-		Subprotocols:   []string{"Mixin-Blaze-1"},
-		ReadBufferSize: 1024,
+	err = g.Wait()
+	if cause := context.Cause(heartbeatCtx); cause != nil {
+		return cause
 	}
-
-	for _, opt := range opts {
-		opt(dialer)
-	}
-
-	conn, _, err := dialer.Dial(blazeURL, header)
-	if err != nil {
-		return nil, err
-	}
-
-	// no limit
-	conn.SetReadLimit(0)
-	return conn, nil
+	return err
 }
 
 func tick(ctx context.Context, conn *websocket.Conn) error {
-	// Call conn.Close() to close the connection immediately when func return.
-	// If not called, the Loop process may get stuck on conn.NextReader().
-	defer conn.Close()
-
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(pingPeriod):
-			_ = conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return fmt.Errorf("send ping message failed: %w", err)
+			if err := conn.Ping(ctx); err != nil {
+				return fmt.Errorf("ping failed: %w", err)
 			}
 		}
 	}
 }
 
-func writeMessage(coon *websocket.Conn, action string, params map[string]any) error {
+func writeMessage(ctx context.Context, conn *websocket.Conn, action string, params map[string]any) error {
 	blazeMessage, err := json.Marshal(BlazeMessage{
 		Id:     newUUID(),
 		Action: action,
@@ -247,34 +212,32 @@ func writeMessage(coon *websocket.Conn, action string, params map[string]any) er
 		return err
 	}
 
-	if err := writeGzipToConn(coon, blazeMessage); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func writeGzipToConn(conn *websocket.Conn, msg []byte) error {
-	if err := conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
-		return err
-	}
-
-	wsWriter, err := conn.NextWriter(websocket.BinaryMessage)
+	var compressed bytes.Buffer
+	gzWriter, err := gzip.NewWriterLevel(&compressed, 3)
 	if err != nil {
 		return err
 	}
-	gzWriter, err := gzip.NewWriterLevel(wsWriter, 3)
-	if err != nil {
-		return err
-	}
-	if _, err := gzWriter.Write(msg); err != nil {
+	if _, err := gzWriter.Write(blazeMessage); err != nil {
 		return err
 	}
 
 	if err := gzWriter.Close(); err != nil {
 		return err
 	}
-	return wsWriter.Close()
+	ctx, cancel := context.WithTimeout(ctx, writeWait)
+	defer cancel()
+	return conn.Write(ctx, websocket.MessageBinary, compressed.Bytes())
+}
+
+func readBinaryBlazeMessage(ctx context.Context, conn *websocket.Conn, msg *BlazeMessage) error {
+	typ, r, err := conn.Reader(ctx)
+	if err != nil {
+		return err
+	}
+	if typ != websocket.MessageBinary {
+		return fmt.Errorf("invalid message type %d", typ)
+	}
+	return parseBlazeMessage(r, msg)
 }
 
 func parseBlazeMessage(r io.Reader, msg *BlazeMessage) error {
@@ -283,8 +246,12 @@ func parseBlazeMessage(r io.Reader, msg *BlazeMessage) error {
 		return err
 	}
 
-	err = json.NewDecoder(gzReader).Decode(msg)
-	_ = gzReader.Close()
+	defer gzReader.Close()
+	if err := json.NewDecoder(gzReader).Decode(msg); err != nil {
+		return err
+	}
+	// Finish the WebSocket message before asking the connection for its next reader.
+	_, err = io.Copy(io.Discard, r)
 	return err
 }
 

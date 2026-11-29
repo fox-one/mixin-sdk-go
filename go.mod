@@ -5,10 +5,10 @@ go 1.27.4
 require (
 	filippo.io/edwards25519 v1.2.0
 	github.com/btcsuite/btcd/address/v2 v2.0.1
+	github.com/coder/websocket v1.8.15
 	github.com/go-resty/resty/v2 v2.17.2
 	github.com/gofrs/uuid/v5 v5.5.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/gorilla/websocket v1.5.3
 	github.com/oxtoacart/bpool v0.0.0-20190530202638-03653db5a59c
 	github.com/shopspring/decimal v1.6.0
 	github.com/stretchr/testify v1.12.1
