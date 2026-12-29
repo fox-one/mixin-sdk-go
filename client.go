@@ -64,9 +64,14 @@ func NewFromOauthKeystore(keystore *OauthKeystore) (*Client, error) {
 }
 
 func (c *Client) Request(ctx context.Context) *resty.Request {
+	return Request(c.authContext(ctx))
+}
+
+// authContext binds the client's credential to ctx, so requests made with it
+// are signed by the client.
+func (c *Client) authContext(ctx context.Context) context.Context {
 	ctx = WithVerifier(ctx, c.Verifier)
-	ctx = WithSigner(ctx, c.Signer)
-	return Request(ctx)
+	return WithSigner(ctx, c.Signer)
 }
 
 func (c *Client) Get(ctx context.Context, uri string, params map[string]string, resp any) error {
