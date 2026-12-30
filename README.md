@@ -63,6 +63,15 @@ func main() {
 }
 ```
 
+## Authentication
+
+All API requests must carry a credential. Create a client with
+`NewFromKeystore`, `NewFromAccessToken` or `NewFromOauthKeystore` and use its
+methods; the package-level public API helpers (`ReadTicker`,
+`ReadNetworkAsset`, `ReadSafeCollection`, ...) return
+`ErrCredentialRequired` when the context carries no signer. There is no
+unauthenticated access to `api.mixin.one`.
+
 ## Error handling?
 
 check error code by `mixin.IsErrorCodes`

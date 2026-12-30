@@ -47,9 +47,12 @@ type Ticker struct {
 
 // ReadNetworkInfo read mixin network
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkInfo.
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadNetworkInfo.
 func ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	resp, err := Request(ctx).Get("/network")
 	if err != nil {
 		return nil, err
@@ -69,9 +72,12 @@ func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
 
 // ReadNetworkAsset read mixin network asset by asset id
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkAsset.
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadNetworkAsset.
 func ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	uri := fmt.Sprintf("/network/assets/%s", assetID)
 
 	resp, err := Request(ctx).Get(uri)
@@ -94,9 +100,12 @@ func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAss
 
 // ReadTopNetworkAssets read top network assets
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadTopNetworkAssets.
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadTopNetworkAssets.
 func ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	resp, err := Request(ctx).Get("/network/assets/top")
 	if err != nil {
 		return nil, err
@@ -117,9 +126,12 @@ func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error)
 
 // ReadNetworkAssetsBySymbol read mixin network assets by symbol
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkAssetsBySymbol.
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadNetworkAssetsBySymbol.
 func ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	uri := fmt.Sprintf("/network/assets/search/%s", symbol)
 
 	resp, err := Request(ctx).Get(uri)
@@ -142,9 +154,12 @@ func (c *Client) ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) (
 
 // ReadTicker read mixin ticker of asset with offset
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadTicker.
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadTicker.
 func ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	params := map[string]string{
 		"asset": assetID,
 	}

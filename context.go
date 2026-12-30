@@ -30,6 +30,13 @@ func WithRequestID(ctx context.Context, requestID string) context.Context {
 
 var newRequestID = newUUID
 
+// signerFromContext reports whether ctx carries a credential. The package-level
+// public API helpers refuse to send a request without one.
+func signerFromContext(ctx context.Context) (Signer, bool) {
+	s, ok := ctx.Value(signerKey).(Signer)
+	return s, ok && s != nil
+}
+
 func RequestIdFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(requestIdKey).(string); ok {
 		return v

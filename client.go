@@ -70,6 +70,9 @@ func (c *Client) Request(ctx context.Context) *resty.Request {
 // authContext binds the client's credential to ctx, so requests made with it
 // are signed by the client.
 func (c *Client) authContext(ctx context.Context) context.Context {
+	if c == nil || c.Signer == nil {
+		return ctx
+	}
 	ctx = WithVerifier(ctx, c.Verifier)
 	return WithSigner(ctx, c.Signer)
 }

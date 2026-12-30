@@ -71,18 +71,51 @@ func TestPublicAPISigning(t *testing.T) {
 				}, nil
 			})
 
-			plain, err := c.plain()
-			require.NoError(t, err)
-			require.Equal(t, http.MethodGet, got.Method)
-			require.Equal(t, c.uri, got.URL.RequestURI())
-			require.Empty(t, got.Header.Get("Authorization"))
+			// The package-level helper must refuse without a credential and
+			// must not send any request.
+			_, err := c.plain()
+			require.ErrorIs(t, err, ErrCredentialRequired)
+			require.Nil(t, got)
 
 			signed, err := c.signed()
 			require.NoError(t, err)
 			require.Equal(t, http.MethodGet, got.Method)
 			require.Equal(t, c.uri, got.URL.RequestURI())
 			require.Equal(t, "Bearer token", got.Header.Get("Authorization"))
-			require.Equal(t, plain, signed)
+			require.NotNil(t, signed)
+		})
+	}
+}
+
+func TestPublicAPIRequiresCredential(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	const hash = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+
+	// A zero-value Client has no signer: its authContext must stay unsigned,
+	// so the package-level helpers still refuse instead of silently sending
+	// an unauthenticated request.
+	empty := &Client{}
+
+	cases := []struct {
+		name string
+		call func() error
+	}{
+		{"ReadNetworkInfo", func() error { _, err := ReadNetworkInfo(ctx); return err }},
+		{"ReadNetworkAsset", func() error { _, err := ReadNetworkAsset(ctx, "id"); return err }},
+		{"ReadTopNetworkAssets", func() error { _, err := ReadTopNetworkAssets(ctx); return err }},
+		{"ReadNetworkAssetsBySymbol", func() error { _, err := ReadNetworkAssetsBySymbol(ctx, "BTC"); return err }},
+		{"ReadTicker", func() error { _, err := ReadTicker(ctx, "id", at); return err }},
+		{"ReadSafeCollection", func() error { _, err := ReadSafeCollection(ctx, hash); return err }},
+		{"ReadSafeCollectible", func() error { _, err := ReadSafeCollectible(ctx, hash); return err }},
+		{"ReadSafeCollectibles", func() error { _, err := ReadSafeCollectibles(ctx, hash, 9); return err }},
+		{"Client(empty).ReadNetworkInfo", func() error { _, err := empty.ReadNetworkInfo(ctx); return err }},
+		{"Client(empty).ReadTicker", func() error { _, err := empty.ReadTicker(ctx, "id", at); return err }},
+		{"Client(empty).ReadSafeCollection", func() error { _, err := empty.ReadSafeCollection(ctx, hash); return err }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			require.ErrorIs(t, c.call(), ErrCredentialRequired)
 		})
 	}
 }
