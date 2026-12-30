@@ -46,7 +46,12 @@ type Ticker struct {
 }
 
 // ReadNetworkInfo read mixin network
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
 func ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	resp, err := Request(ctx).Get("/network")
 	if err != nil {
 		return nil, err
@@ -60,7 +65,12 @@ func ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
 }
 
 // ReadNetworkAsset read mixin network asset by asset id
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
 func ReadNetworkAsset(ctx context.Context, assetID string) (*Asset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	uri := fmt.Sprintf("/network/assets/%s", assetID)
 
 	resp, err := Request(ctx).Get(uri)
@@ -77,7 +87,12 @@ func ReadNetworkAsset(ctx context.Context, assetID string) (*Asset, error) {
 }
 
 // ReadTopNetworkAssets read top network assets
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
 func ReadTopNetworkAssets(ctx context.Context) ([]*Asset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	resp, err := Request(ctx).Get("/network/assets/top")
 	if err != nil {
 		return nil, err
@@ -92,7 +107,12 @@ func ReadTopNetworkAssets(ctx context.Context) ([]*Asset, error) {
 }
 
 // ReadNetworkAssetsBySymbol read mixin network assets by symbol
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
 func ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*Asset, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	uri := fmt.Sprintf("/network/assets/search/%s", symbol)
 
 	resp, err := Request(ctx).Get(uri)
@@ -109,7 +129,12 @@ func ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*Asset, er
 }
 
 // ReadTicker read mixin ticker of asset with offset
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
 func ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	params := map[string]string{
 		"asset": assetID,
 	}
@@ -126,4 +151,29 @@ func ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker,
 		return nil, err
 	}
 	return &ticker, nil
+}
+
+// ReadNetworkInfo is the package-level ReadNetworkInfo signed with the client's credential.
+func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
+	return ReadNetworkInfo(c.authContext(ctx))
+}
+
+// ReadNetworkAsset is the package-level ReadNetworkAsset signed with the client's credential.
+func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*Asset, error) {
+	return ReadNetworkAsset(c.authContext(ctx), assetID)
+}
+
+// ReadTopNetworkAssets is the package-level ReadTopNetworkAssets signed with the client's credential.
+func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*Asset, error) {
+	return ReadTopNetworkAssets(c.authContext(ctx))
+}
+
+// ReadNetworkAssetsBySymbol is the package-level ReadNetworkAssetsBySymbol signed with the client's credential.
+func (c *Client) ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*Asset, error) {
+	return ReadNetworkAssetsBySymbol(c.authContext(ctx), symbol)
+}
+
+// ReadTicker is the package-level ReadTicker signed with the client's credential.
+func (c *Client) ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
+	return ReadTicker(c.authContext(ctx), assetID, offset)
 }

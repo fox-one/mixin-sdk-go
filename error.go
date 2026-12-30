@@ -41,6 +41,12 @@ func (e *Error) Error() string {
 	return s
 }
 
+// ErrCredentialRequired is returned by the package-level public API helpers
+// when ctx carries no signer. Use the Client method (NewFromKeystore,
+// NewFromAccessToken, NewFromOauthKeystore) instead; unauthenticated access
+// to api.mixin.one is no longer supported.
+var ErrCredentialRequired = errors.New("mixin: credential required, use a Client created with NewFromKeystore, NewFromAccessToken or NewFromOauthKeystore")
+
 func IsErrorCodes(err error, codes ...int) bool {
 	var e *Error
 	if errors.As(err, &e) {

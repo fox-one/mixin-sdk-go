@@ -21,7 +21,14 @@ type ExternalTransaction struct {
 	Threshold       int64           `json:"threshold"`
 }
 
+// ReadExternalTransactions reads Mixin's public external transactions.
+//
+// Requires a credential in ctx; without one it returns ErrCredentialRequired.
+// Prefer Client.ReadExternalTransactions.
 func ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
+	if _, ok := signerFromContext(ctx); !ok {
+		return nil, ErrCredentialRequired
+	}
 	params := make(map[string]string)
 	if destination != "" {
 		params["destination"] = destination
@@ -44,4 +51,9 @@ func ReadExternalTransactions(ctx context.Context, assetID, destination, tag str
 	}
 
 	return transactions, nil
+}
+
+// ReadExternalTransactions is the package-level ReadExternalTransactions signed with the client's credential.
+func (c *Client) ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
+	return ReadExternalTransactions(c.authContext(ctx), assetID, destination, tag)
 }
