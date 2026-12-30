@@ -3,14 +3,8 @@ package mixin
 import "context"
 
 // ReadMultisigAssets reads Mixin's public multisig asset list.
-//
-// Requires a credential in ctx; without one it returns ErrCredentialRequired.
-// Prefer Client.ReadMultisigAssets.
-func ReadMultisigAssets(ctx context.Context) ([]*Asset, error) {
-	if _, ok := signerFromContext(ctx); !ok {
-		return nil, ErrCredentialRequired
-	}
-	resp, err := Request(ctx).Get("/network/assets/multisig")
+func (c *Client) ReadMultisigAssets(ctx context.Context) ([]*Asset, error) {
+	resp, err := c.Request(ctx).Get("/network/assets/multisig")
 	if err != nil {
 		return nil, err
 	}
@@ -21,9 +15,4 @@ func ReadMultisigAssets(ctx context.Context) ([]*Asset, error) {
 	}
 
 	return assets, nil
-}
-
-// ReadMultisigAssets is the package-level ReadMultisigAssets signed with the client's credential.
-func (c *Client) ReadMultisigAssets(ctx context.Context) ([]*Asset, error) {
-	return ReadMultisigAssets(c.authContext(ctx))
 }

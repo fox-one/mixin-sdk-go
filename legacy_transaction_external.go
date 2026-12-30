@@ -22,13 +22,7 @@ type ExternalTransaction struct {
 }
 
 // ReadExternalTransactions reads Mixin's public external transactions.
-//
-// Requires a credential in ctx; without one it returns ErrCredentialRequired.
-// Prefer Client.ReadExternalTransactions.
-func ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
-	if _, ok := signerFromContext(ctx); !ok {
-		return nil, ErrCredentialRequired
-	}
+func (c *Client) ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
 	params := make(map[string]string)
 	if destination != "" {
 		params["destination"] = destination
@@ -40,7 +34,7 @@ func ReadExternalTransactions(ctx context.Context, assetID, destination, tag str
 		params["asset"] = assetID
 	}
 
-	resp, err := Request(ctx).SetQueryParams(params).Get("/external/transactions")
+	resp, err := c.Request(ctx).SetQueryParams(params).Get("/external/transactions")
 	if err != nil {
 		return nil, err
 	}
@@ -51,9 +45,4 @@ func ReadExternalTransactions(ctx context.Context, assetID, destination, tag str
 	}
 
 	return transactions, nil
-}
-
-// ReadExternalTransactions is the package-level ReadExternalTransactions signed with the client's credential.
-func (c *Client) ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
-	return ReadExternalTransactions(c.authContext(ctx), assetID, destination, tag)
 }
