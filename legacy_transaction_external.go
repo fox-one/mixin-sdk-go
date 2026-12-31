@@ -21,7 +21,8 @@ type ExternalTransaction struct {
 	Threshold       int64           `json:"threshold"`
 }
 
-func ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
+// ReadExternalTransactions reads Mixin's public external transactions.
+func (c *Client) ReadExternalTransactions(ctx context.Context, assetID, destination, tag string) ([]*ExternalTransaction, error) {
 	params := make(map[string]string)
 	if destination != "" {
 		params["destination"] = destination
@@ -33,7 +34,7 @@ func ReadExternalTransactions(ctx context.Context, assetID, destination, tag str
 		params["asset"] = assetID
 	}
 
-	resp, err := Request(ctx).SetQueryParams(params).Get("/external/transactions")
+	resp, err := c.Request(ctx).SetQueryParams(params).Get("/external/transactions")
 	if err != nil {
 		return nil, err
 	}
