@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,4 +108,67 @@ func TestRequestAuthorizationWebSocket(t *testing.T) {
 	auth, err := RequestAuthorization(t.Context(), "client", []string{"first", "second"}, "challenge")
 	require.NoError(t, err)
 	require.Equal(t, code, auth.AuthorizationCode)
+}
+
+func TestSignedRequestHeaders(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	client, err := NewFromKeystore(&Keystore{
+		ClientID: newUUID(), SessionID: newUUID(),
+		PrivateKey: base64.RawURLEncoding.EncodeToString(key),
+	})
+	require.NoError(t, err)
+
+	oldAgent, oldURL := httpClient.Header.Get("User-Agent"), blazeURL
+	t.Cleanup(func() {
+		UseUserAgent(oldAgent)
+		UseBlazeURL(oldURL)
+	})
+	UseUserAgent("MyApp")
+	requests := make(chan http.Header, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Header
+		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
+		w.WriteHeader(http.StatusOK) // Stop the handshake after receiving the headers.
+	}))
+	defer server.Close()
+	UseBlazeURL("ws" + strings.TrimPrefix(server.URL, "http"))
+
+	check := func(agent, expectedID string) {
+		t.Helper()
+		select {
+		case header := <-requests:
+			id := header.Get(xRequestID)
+			require.NotEmpty(t, id)
+			if expectedID != "" {
+				require.Equal(t, expectedID, id)
+			}
+			require.Equal(t, agent, header.Get("User-Agent"))
+			claims := &jwt.RegisteredClaims{}
+			token := strings.TrimPrefix(header.Get("Authorization"), "Bearer ")
+			_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return key.Public(), nil })
+			require.NoError(t, err)
+			require.Equal(t, id, claims.ID)
+		default:
+			t.Fatal("server received no request")
+		}
+	}
+
+	id := newUUID()
+	ctx := WithRequestID(t.Context(), id)
+	_, err = client.Request(ctx).Get(server.URL)
+	require.NoError(t, err)
+	check("MyApp", id)
+
+	_, _ = connectMixinBlaze(t.Context(), client, nil)
+	check("MyApp", "")
+	_, _ = connectMixinBlaze(ctx, client, nil)
+	check("MyApp", id)
+
+	override := newUUID()
+	_, _ = connectMixinBlaze(ctx, client, nil, func(opts *websocket.DialOptions) {
+		opts.HTTPHeader.Set("User-Agent", "Custom")
+		opts.HTTPHeader.Set(xRequestID, override)
+	})
+	check("Custom", override)
 }
