@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The package-level public APIs now require a credential. These tests hit
-// the live network, so they need MIXIN_ACCESS_TOKEN (any valid token works)
-// and skip otherwise.
+// testClient returns a client for tests that hit the live network. They need
+// MIXIN_ACCESS_TOKEN (any valid token works) and skip otherwise.
 func testClient(t *testing.T) *Client {
 	t.Helper()
 	token := os.Getenv("MIXIN_ACCESS_TOKEN")

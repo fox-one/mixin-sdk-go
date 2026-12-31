@@ -65,12 +65,13 @@ func main() {
 
 ## Authentication
 
-All API requests must carry a credential. Create a client with
-`NewFromKeystore`, `NewFromAccessToken` or `NewFromOauthKeystore` and use its
-methods (e.g. `client.ReadTicker`, `client.ReadNetworkAsset`,
-`client.ReadSafeCollection`). The former package-level public API helpers
-were removed, so unauthenticated callers fail to compile and must switch to
-a signed Client. There is no unauthenticated access to `api.mixin.one`.
+Mixin's API requires a credential. Create a client with `NewFromKeystore`,
+`NewFromAccessToken` or `NewFromOauthKeystore` and use its methods (e.g.
+`client.ReadTicker`, `client.ReadNetworkAsset`, `client.ReadSafeCollection`).
+The package-level helpers for these APIs were removed, so code that still
+calls them does not compile after upgrading. Requests built with
+`mixin.Request(ctx)` are signed only if `ctx` carries a signer
+(`mixin.WithSigner`).
 
 ## Error handling?
 
