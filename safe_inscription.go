@@ -41,11 +41,8 @@ type (
 )
 
 // ReadSafeCollection reads from Mixin's public API.
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadSafeCollection.
-func ReadSafeCollection(ctx context.Context, collectionHash string) (*SafeCollection, error) {
-	resp, err := Request(ctx).Get("/safe/inscriptions/collections/" + collectionHash)
+func (c *Client) ReadSafeCollection(ctx context.Context, collectionHash string) (*SafeCollection, error) {
+	resp, err := c.Request(ctx).Get("/safe/inscriptions/collections/" + collectionHash)
 	if err != nil {
 		return nil, err
 	}
@@ -58,17 +55,9 @@ func ReadSafeCollection(ctx context.Context, collectionHash string) (*SafeCollec
 	return &collection, nil
 }
 
-// ReadSafeCollection is the package-level ReadSafeCollection signed with the client's credential.
-func (c *Client) ReadSafeCollection(ctx context.Context, collectionHash string) (*SafeCollection, error) {
-	return ReadSafeCollection(c.authContext(ctx), collectionHash)
-}
-
 // ReadSafeCollectible reads from Mixin's public API.
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadSafeCollectible.
-func ReadSafeCollectible(ctx context.Context, inscriptionHash string) (*SafeCollectible, error) {
-	resp, err := Request(ctx).Get("/safe/inscriptions/items/" + inscriptionHash)
+func (c *Client) ReadSafeCollectible(ctx context.Context, inscriptionHash string) (*SafeCollectible, error) {
+	resp, err := c.Request(ctx).Get("/safe/inscriptions/items/" + inscriptionHash)
 	if err != nil {
 		return nil, err
 	}
@@ -81,23 +70,15 @@ func ReadSafeCollectible(ctx context.Context, inscriptionHash string) (*SafeColl
 	return &collectible, nil
 }
 
-// ReadSafeCollectible is the package-level ReadSafeCollectible signed with the client's credential.
-func (c *Client) ReadSafeCollectible(ctx context.Context, inscriptionHash string) (*SafeCollectible, error) {
-	return ReadSafeCollectible(c.authContext(ctx), inscriptionHash)
-}
-
 // ReadSafeCollectibles reads from Mixin's public API.
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadSafeCollectibles.
-func ReadSafeCollectibles(ctx context.Context, collectionHash string, offset int) ([]*SafeCollectible, error) {
+func (c *Client) ReadSafeCollectibles(ctx context.Context, collectionHash string, offset int) ([]*SafeCollectible, error) {
 	params := make(map[string]string)
 
 	if offset > 0 {
 		params["offset"] = strconv.Itoa(offset)
 	}
 
-	resp, err := Request(ctx).SetQueryParams(params).Get("/safe/inscriptions/collections/" + collectionHash + "/items")
+	resp, err := c.Request(ctx).SetQueryParams(params).Get("/safe/inscriptions/collections/" + collectionHash + "/items")
 	if err != nil {
 		return nil, err
 	}
@@ -108,9 +89,4 @@ func ReadSafeCollectibles(ctx context.Context, collectionHash string, offset int
 	}
 
 	return response, nil
-}
-
-// ReadSafeCollectibles is the package-level ReadSafeCollectibles signed with the client's credential.
-func (c *Client) ReadSafeCollectibles(ctx context.Context, collectionHash string, offset int) ([]*SafeCollectible, error) {
-	return ReadSafeCollectibles(c.authContext(ctx), collectionHash, offset)
 }

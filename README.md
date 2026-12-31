@@ -72,6 +72,16 @@ For signed requests, the SDK uses the same ID for the JWT `jti` and the
 `X-Request-ID` header. An explicit header takes precedence over
 `mixin.WithRequestID(ctx, id)`. Otherwise the SDK generates a fresh ID.
 
+## Authentication
+
+Mixin's API requires a credential. Create a client with `NewFromKeystore`,
+`NewFromAccessToken` or `NewFromOauthKeystore` and use its methods (e.g.
+`client.ReadTicker`, `client.ReadNetworkAsset`, `client.ReadSafeCollection`).
+The package-level helpers for these APIs were removed, so code that still
+calls them does not compile after upgrading. Requests built with
+`mixin.Request(ctx)` are signed only if `ctx` carries a signer
+(`mixin.WithSigner`).
+
 ## Error handling?
 
 check error code by `mixin.IsErrorCodes`

@@ -47,10 +47,10 @@ type Ticker struct {
 
 // ReadNetworkInfo read mixin network
 //
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkInfo.
-func ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
-	resp, err := Request(ctx).Get("/network")
+// Signed with the client's credential; create the client with
+// NewFromKeystore, NewFromAccessToken or NewFromOauthKeystore.
+func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
+	resp, err := c.Request(ctx).Get("/network")
 	if err != nil {
 		return nil, err
 	}
@@ -62,19 +62,11 @@ func ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
 	return &info, nil
 }
 
-// ReadNetworkInfo is the package-level ReadNetworkInfo signed with the client's credential.
-func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
-	return ReadNetworkInfo(c.authContext(ctx))
-}
-
 // ReadNetworkAsset read mixin network asset by asset id
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkAsset.
-func ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
+func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
 	uri := fmt.Sprintf("/network/assets/%s", assetID)
 
-	resp, err := Request(ctx).Get(uri)
+	resp, err := c.Request(ctx).Get(uri)
 	if err != nil {
 		return nil, err
 	}
@@ -87,17 +79,9 @@ func ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
 	return &asset, nil
 }
 
-// ReadNetworkAsset is the package-level ReadNetworkAsset signed with the client's credential.
-func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
-	return ReadNetworkAsset(c.authContext(ctx), assetID)
-}
-
 // ReadTopNetworkAssets read top network assets
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadTopNetworkAssets.
-func ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
-	resp, err := Request(ctx).Get("/network/assets/top")
+func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
+	resp, err := c.Request(ctx).Get("/network/assets/top")
 	if err != nil {
 		return nil, err
 	}
@@ -108,21 +92,13 @@ func ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
 	}
 
 	return assets, nil
-}
-
-// ReadTopNetworkAssets is the package-level ReadTopNetworkAssets signed with the client's credential.
-func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
-	return ReadTopNetworkAssets(c.authContext(ctx))
 }
 
 // ReadNetworkAssetsBySymbol read mixin network assets by symbol
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadNetworkAssetsBySymbol.
-func ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset, error) {
+func (c *Client) ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset, error) {
 	uri := fmt.Sprintf("/network/assets/search/%s", symbol)
 
-	resp, err := Request(ctx).Get(uri)
+	resp, err := c.Request(ctx).Get(uri)
 	if err != nil {
 		return nil, err
 	}
@@ -135,23 +111,15 @@ func ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset
 	return assets, nil
 }
 
-// ReadNetworkAssetsBySymbol is the package-level ReadNetworkAssetsBySymbol signed with the client's credential.
-func (c *Client) ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset, error) {
-	return ReadNetworkAssetsBySymbol(c.authContext(ctx), symbol)
-}
-
 // ReadTicker read mixin ticker of asset with offset
-//
-// The request is unsigned unless ctx carries a signer; with a credential, use
-// Client.ReadTicker.
-func ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
+func (c *Client) ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
 	params := map[string]string{
 		"asset": assetID,
 	}
 	if !offset.IsZero() {
 		params["offset"] = offset.Format(time.RFC3339Nano)
 	}
-	resp, err := Request(ctx).SetQueryParams(params).Get("/network/ticker")
+	resp, err := c.Request(ctx).SetQueryParams(params).Get("/network/ticker")
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +129,4 @@ func ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker,
 		return nil, err
 	}
 	return &ticker, nil
-}
-
-// ReadTicker is the package-level ReadTicker signed with the client's credential.
-func (c *Client) ReadTicker(ctx context.Context, assetID string, offset time.Time) (*Ticker, error) {
-	return ReadTicker(c.authContext(ctx), assetID, offset)
 }
