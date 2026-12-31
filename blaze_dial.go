@@ -22,7 +22,11 @@ func connectMixinBlaze(ctx context.Context, s Signer, onPong func(), opts ...Bla
 	if header == nil {
 		header = make(http.Header)
 	}
-	token := s.SignToken(SignRaw("GET", "/", nil), newRequestID(), time.Minute)
+	if header.Get("User-Agent") == "" {
+		header.Set("User-Agent", httpClient.Header.Get("User-Agent"))
+	}
+	requestID := ensureRequestID(ctx, header)
+	token := s.SignToken(SignRaw("GET", "/", nil), requestID, time.Minute)
 	header.Set("Authorization", "Bearer "+token)
 	dialOpts.HTTPHeader = header
 
