@@ -63,6 +63,15 @@ func main() {
 }
 ```
 
+## Request headers
+
+Call `mixin.UseUserAgent("MyApp")` at startup to set the User-Agent for REST
+requests and Blaze handshakes. Pass an empty string to restore the SDK default.
+
+For signed requests, the SDK uses the same ID for the JWT `jti` and the
+`X-Request-ID` header. An explicit header takes precedence over
+`mixin.WithRequestID(ctx, id)`. Otherwise the SDK generates a fresh ID.
+
 ## Authentication
 
 Mixin's API requires a credential. Create a client with `NewFromKeystore`,
