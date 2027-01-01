@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -181,22 +180,29 @@ func TestRequestLog_MixinErrorOnHTTP200AndQueryParams(t *testing.T) {
 	require.Len(t, lines, 1)
 	require.NotContains(t, lines[0], `\u0026`, "query separator & must not be HTML-escaped")
 
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &raw))
+	_, hasProcess := raw["process"]
+	require.False(t, hasProcess)
+	_, hasMixinErrCode := raw["mixin_error_code"]
+	_, hasMixinErrMsg := raw["mixin_error_message"]
+	require.True(t, hasMixinErrCode)
+	require.True(t, hasMixinErrMsg)
+
 	entries := parseLogEntries(t, buf.String())
 	e := entries[0]
 	parsedTime, err := time.Parse(time.RFC3339Nano, e.Time)
 	require.NoError(t, err)
 	require.Equal(t, time.UTC, parsedTime.Location())
 	require.True(t, strings.HasSuffix(e.Time, "Z"))
-	require.Equal(t, currentProcessPath(), e.Process)
-	require.True(t, filepath.IsAbs(e.Process))
 	require.Equal(t, http.MethodGet, e.Method)
 	require.Equal(t, "/safe/outputs?limit=100&state=unspent", e.Path)
 	require.Equal(t, "req-mixin-err", e.RequestID)
 	require.Equal(t, http.StatusOK, e.Status)
 	require.NotNil(t, e.DurationMs)
 	require.GreaterOrEqual(t, *e.DurationMs, int64(5))
-	require.Equal(t, InsufficientBalance, e.ErrorCode)
-	require.Equal(t, "Insufficient balance.", e.ErrorMessage)
+	require.Equal(t, InsufficientBalance, e.MixinErrorCode)
+	require.Equal(t, "Insufficient balance.", e.MixinErrorMessage)
 }
 
 func TestRequestLog_NonJSONHTTPError(t *testing.T) {
@@ -216,14 +222,14 @@ func TestRequestLog_NonJSONHTTPError(t *testing.T) {
 	require.Len(t, lines, 1)
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &raw))
-	_, hasErrCode := raw["error_code"]
+	_, hasErrCode := raw["mixin_error_code"]
 	require.False(t, hasErrCode)
 
 	entries := parseLogEntries(t, buf.String())
 	e := entries[0]
 	require.Equal(t, http.StatusBadGateway, e.Status)
-	require.Zero(t, e.ErrorCode)
-	require.Equal(t, "502 Bad Gateway", e.ErrorMessage)
+	require.Zero(t, e.MixinErrorCode)
+	require.Equal(t, "502 Bad Gateway", e.MixinErrorMessage)
 	require.Equal(t, "req-502", e.RequestID)
 }
 
@@ -250,8 +256,8 @@ func TestRequestLog_InvalidJSONOnHTTP200(t *testing.T) {
 
 	require.Equal(t, "req-bad-json", entries[0].RequestID)
 	require.Equal(t, http.StatusOK, entries[0].Status)
-	require.Zero(t, entries[0].ErrorCode)
-	require.Contains(t, entries[0].ErrorMessage, "invalid character")
+	require.Zero(t, entries[0].MixinErrorCode)
+	require.Contains(t, entries[0].MixinErrorMessage, "invalid character")
 }
 
 type failingVerifier struct{}
@@ -289,14 +295,14 @@ func TestRequestLog_ResponseVerificationErrors(t *testing.T) {
 	require.Equal(t, "/mismatch", entries[0].Path)
 	require.Equal(t, "req-mismatch", entries[0].RequestID)
 	require.Equal(t, http.StatusOK, entries[0].Status)
-	require.Zero(t, entries[0].ErrorCode)
-	require.Contains(t, entries[0].ErrorMessage, "mismatch")
+	require.Zero(t, entries[0].MixinErrorCode)
+	require.Contains(t, entries[0].MixinErrorMessage, "mismatch")
 
 	require.Equal(t, "/verify", entries[1].Path)
 	require.Equal(t, "req-verify-fail", entries[1].RequestID)
 	require.Equal(t, http.StatusOK, entries[1].Status)
-	require.Zero(t, entries[1].ErrorCode)
-	require.Equal(t, ErrResponseVerifyFailed.Error(), entries[1].ErrorMessage)
+	require.Zero(t, entries[1].MixinErrorCode)
+	require.Equal(t, ErrResponseVerifyFailed.Error(), entries[1].MixinErrorMessage)
 }
 
 func TestRequestLog_TransportError(t *testing.T) {
@@ -321,8 +327,8 @@ func TestRequestLog_TransportError(t *testing.T) {
 	require.Equal(t, "/safe/outputs?limit=5", e.Path)
 	require.Equal(t, "req-net-err", e.RequestID)
 	require.Zero(t, e.Status)
-	require.Zero(t, e.ErrorCode)
-	require.Contains(t, e.ErrorMessage, "connection refused")
+	require.Zero(t, e.MixinErrorCode)
+	require.Contains(t, e.MixinErrorMessage, "connection refused")
 	require.NotNil(t, e.DurationMs)
 	require.GreaterOrEqual(t, *e.DurationMs, int64(0))
 }
@@ -353,7 +359,7 @@ func TestRequestLog_ConcurrentWrites(t *testing.T) {
 	seen := make(map[string]struct{}, total)
 	for _, e := range entries {
 		require.Equal(t, http.StatusOK, e.Status)
-		require.Equal(t, InsufficientBalance, e.ErrorCode)
+		require.Equal(t, InsufficientBalance, e.MixinErrorCode)
 		seen[e.RequestID] = struct{}{}
 	}
 	require.Len(t, seen, total)
@@ -420,9 +426,8 @@ func TestRequestLog_EnvEnableWritesToStderr(t *testing.T) {
 	require.Equal(t, http.MethodGet, found.Method)
 	require.Equal(t, "/fail?k=v", found.Path)
 	require.Equal(t, http.StatusOK, found.Status)
-	require.Equal(t, EndpointNotFound, found.ErrorCode)
-	require.Equal(t, "Not found.", found.ErrorMessage)
-	require.True(t, filepath.IsAbs(found.Process))
+	require.Equal(t, EndpointNotFound, found.MixinErrorCode)
+	require.Equal(t, "Not found.", found.MixinErrorMessage)
 }
 
 func TestRequestLogStderrHelper(t *testing.T) {

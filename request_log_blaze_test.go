@@ -92,24 +92,24 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	require.Equal(t, errJSONURL, entries[0].Path)
 	require.Equal(t, "blaze-401", entries[0].RequestID)
 	require.Equal(t, http.StatusUnauthorized, entries[0].Status)
-	require.Equal(t, Unauthorized, entries[0].ErrorCode)
-	require.Equal(t, "Unauthorized.", entries[0].ErrorMessage)
+	require.Equal(t, Unauthorized, entries[0].MixinErrorCode)
+	require.Equal(t, "Unauthorized.", entries[0].MixinErrorMessage)
 
 	// Entry 2: non-JSON 502 error
 	require.Equal(t, "WS", entries[1].Method)
 	require.Equal(t, errHTMLURL, entries[1].Path)
 	require.Equal(t, "blaze-502", entries[1].RequestID)
 	require.Equal(t, http.StatusBadGateway, entries[1].Status)
-	require.Zero(t, entries[1].ErrorCode)
-	require.NotEmpty(t, entries[1].ErrorMessage)
+	require.Zero(t, entries[1].MixinErrorCode)
+	require.NotEmpty(t, entries[1].MixinErrorMessage)
 
 	// Entry 3: transport error
 	require.Equal(t, "WS", entries[2].Method)
 	require.Equal(t, closedURL, entries[2].Path)
 	require.Equal(t, "blaze-net-err", entries[2].RequestID)
 	require.Zero(t, entries[2].Status)
-	require.Zero(t, entries[2].ErrorCode)
-	require.NotEmpty(t, entries[2].ErrorMessage)
+	require.Zero(t, entries[2].MixinErrorCode)
+	require.NotEmpty(t, entries[2].MixinErrorMessage)
 }
 
 func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {

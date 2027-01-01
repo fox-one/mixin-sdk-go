@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,24 +16,20 @@ import (
 )
 
 type requestLogEntry struct {
-	Time         string `json:"time"`
-	Process      string `json:"process"`
-	Method       string `json:"method"`
-	Path         string `json:"path"`
-	RequestID    string `json:"request_id"`
-	Status       int    `json:"status"`
-	DurationMs   *int64 `json:"duration_ms,omitempty"`
-	ErrorCode    int    `json:"error_code,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
+	Time              string `json:"time"`
+	Method            string `json:"method"`
+	Path              string `json:"path"`
+	RequestID         string `json:"request_id"`
+	Status            int    `json:"status"`
+	DurationMs        *int64 `json:"duration_ms,omitempty"`
+	MixinErrorCode    int    `json:"mixin_error_code,omitempty"`
+	MixinErrorMessage string `json:"mixin_error_message,omitempty"`
 }
 
 var (
 	requestLogEnabled atomic.Bool
 	requestLogMu      sync.Mutex
 	requestLogWriter  io.Writer = os.Stderr
-
-	processPathOnce sync.Once
-	processPathVal  string
 )
 
 // UseRequestLog enables or disables writing JSON Lines logs for failed REST
@@ -85,23 +80,6 @@ func writeRequestLogEntry(entry requestLogEntry) {
 	_, _ = requestLogWriter.Write(buf.Bytes())
 }
 
-func currentProcessPath() string {
-	processPathOnce.Do(func() {
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			processPathVal = exe
-			return
-		}
-		if len(os.Args) > 0 && os.Args[0] != "" {
-			if abs, err := filepath.Abs(os.Args[0]); err == nil && abs != "" {
-				processPathVal = abs
-				return
-			}
-			processPathVal = os.Args[0]
-		}
-	})
-	return processPathVal
-}
-
 func logRequestSuccess(resp *resty.Response) {
 	if !requestLogEnabled.Load() || resp == nil {
 		return
@@ -127,8 +105,8 @@ func logRequestSuccess(resp *resty.Response) {
 	}
 
 	entry := buildRequestLogEntry(resp.Request, resp)
-	entry.ErrorCode = errorCode
-	entry.ErrorMessage = errorMessage
+	entry.MixinErrorCode = errorCode
+	entry.MixinErrorMessage = errorMessage
 	writeRequestLogEntry(entry)
 }
 
@@ -153,7 +131,7 @@ func logRequestError(req *resty.Request, err error) {
 
 	entry := buildRequestLogEntry(req, resp)
 	if cause != nil {
-		entry.ErrorMessage = cause.Error()
+		entry.MixinErrorMessage = cause.Error()
 	}
 
 	writeRequestLogEntry(entry)
@@ -183,7 +161,6 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 
 	return requestLogEntry{
 		Time:       ts.Format(time.RFC3339Nano),
-		Process:    currentProcessPath(),
 		Method:     extractRequestMethod(req),
 		Path:       extractRequestPath(req),
 		RequestID:  extractRequestIDFromRequest(req),
@@ -208,7 +185,6 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 
 	entry := requestLogEntry{
 		Time:      time.Now().UTC().Format(time.RFC3339Nano),
-		Process:   currentProcessPath(),
 		Method:    "WS",
 		Path:      targetURL,
 		RequestID: requestID,
@@ -216,10 +192,10 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 	}
 
 	if mixinErr, _ := extractMixinError(body); mixinErr != nil {
-		entry.ErrorCode = mixinErr.Code
-		entry.ErrorMessage = mixinErr.Description
+		entry.MixinErrorCode = mixinErr.Code
+		entry.MixinErrorMessage = mixinErr.Description
 	} else {
-		entry.ErrorMessage = err.Error()
+		entry.MixinErrorMessage = err.Error()
 	}
 
 	writeRequestLogEntry(entry)
