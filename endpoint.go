@@ -1,6 +1,7 @@
 package mixin
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -100,5 +101,11 @@ func init() {
 
 	if rawURL, ok := os.LookupEnv("MIXIN_SDK_BLAZE_URL"); ok && rawURL != "" {
 		UseBlazeURL(rawURL)
+	}
+
+	if path, ok := os.LookupEnv("MIXIN_SDK_REQUEST_LOG_FILE"); ok && path != "" {
+		if err := UseRequestLogFile(path); err != nil {
+			fmt.Fprintf(os.Stderr, "mixin-sdk-go: failed to open request log file %q: %v\n", path, err)
+		}
 	}
 }

@@ -82,6 +82,12 @@ var httpClient = resty.New().
 		}
 
 		return nil
+	}).
+	OnSuccess(func(c *resty.Client, r *resty.Response) {
+		logRequestSuccess(r)
+	}).
+	OnError(func(req *resty.Request, err error) {
+		logRequestError(req, err)
 	})
 
 func GetClient() *http.Client {
