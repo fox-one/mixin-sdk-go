@@ -101,4 +101,10 @@ func init() {
 	if rawURL, ok := os.LookupEnv("MIXIN_SDK_BLAZE_URL"); ok && rawURL != "" {
 		UseBlazeURL(rawURL)
 	}
+
+	if raw, ok := os.LookupEnv("MIXIN_SDK_REQUEST_LOG"); ok && raw != "" {
+		if level, ok := parseRequestLogLevel(raw); ok {
+			UseRequestLog(level)
+		}
+	}
 }
