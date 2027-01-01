@@ -31,6 +31,24 @@ func defaultUserAgent() string {
 		name, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
+// UseUserAgent sets the User-Agent for REST requests and Blaze handshakes.
+// Call it before starting requests. An empty value restores the SDK default.
+func UseUserAgent(value string) {
+	if value == "" {
+		value = defaultUserAgent()
+	}
+	httpClient.SetHeader("User-Agent", value)
+}
+
+func ensureRequestID(ctx context.Context, header http.Header) string {
+	if id := header.Get(xRequestID); id != "" {
+		return id
+	}
+	id := RequestIdFromContext(ctx)
+	header.Set(xRequestID, id)
+	return id
+}
+
 var httpClient = resty.New().
 	SetHeader("Content-Type", "application/json").
 	SetHeader("User-Agent", defaultUserAgent()).
@@ -38,11 +56,7 @@ var httpClient = resty.New().
 	SetTimeout(10 * time.Second).
 	SetPreRequestHook(func(c *resty.Client, r *http.Request) error {
 		ctx := r.Context()
-		requestID := r.Header.Get(xRequestID)
-		if requestID == "" {
-			requestID = RequestIdFromContext(ctx)
-			r.Header.Set(xRequestID, requestID)
-		}
+		requestID := ensureRequestID(ctx, r.Header)
 
 		if s, ok := ctx.Value(signerKey).(Signer); ok {
 			token := s.SignToken(SignRequest(r), requestID, time.Minute)
@@ -130,8 +144,13 @@ func UnmarshalResponse(resp *resty.Response, v interface{}) (err error) {
 }
 
 func extractRequestID(r *resty.Response) string {
-	if r != nil {
-		return r.Request.Header.Get(xRequestID)
+	if r != nil && r.Request != nil {
+		if requestID := r.Request.Header.Get(xRequestID); requestID != "" {
+			return requestID
+		}
+		if r.Request.RawRequest != nil {
+			return r.Request.RawRequest.Header.Get(xRequestID)
+		}
 	}
 
 	return ""
