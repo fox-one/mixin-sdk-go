@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -104,8 +103,8 @@ func init() {
 	}
 
 	if raw, ok := os.LookupEnv("MIXIN_SDK_REQUEST_LOG"); ok && raw != "" {
-		if enabled, err := strconv.ParseBool(raw); err == nil {
-			UseRequestLog(enabled)
+		if level, ok := parseRequestLogLevel(raw); ok {
+			UseRequestLog(level)
 		}
 	}
 }

@@ -14,14 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRequestLog_BlazeConnect(t *testing.T) {
-	buf := captureRequestLog(t)
+func TestRequestLog_BlazeConnectErrorLevel(t *testing.T) {
+	buf := captureRequestLog(t, RequestLogError)
 	oldBlazeURL := blazeURL
 	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
 
 	client := NewFromAccessToken("token")
 
-	// 1. Successful WebSocket handshake (must NOT be logged)
+	// 1. Successful WebSocket handshake (must NOT be logged under RequestLogError)
 	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"Mixin-Blaze-1"}})
 		if err != nil {
@@ -37,7 +37,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	conn, err := connectMixinBlaze(WithRequestID(context.Background(), "blaze-ok"), client, func() {})
 	require.NoError(t, err)
 	_ = conn.CloseNow()
-	require.Empty(t, buf.String(), "successful WS handshake must not be logged")
+	require.Empty(t, buf.String(), "successful WS handshake must not be logged under RequestLogError")
 
 	// 2. Handshake rejected with Mixin JSON error (401)
 	errJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,8 +112,47 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	require.NotEmpty(t, entries[2].MixinErrorMessage)
 }
 
+func TestRequestLog_BlazeConnectAllLevel(t *testing.T) {
+	buf := captureRequestLog(t, RequestLogAll)
+	oldBlazeURL := blazeURL
+	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
+
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"Mixin-Blaze-1"}})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		_, _, _ = conn.Read(r.Context())
+	}))
+	defer wsSrv.Close()
+	wsURL := "ws" + strings.TrimPrefix(wsSrv.URL, "http")
+	UseBlazeURL(wsURL)
+
+	client := NewFromAccessToken("token")
+	conn, err := connectMixinBlaze(WithRequestID(context.Background(), "blaze-all-ok"), client, func() {})
+	require.NoError(t, err)
+	_ = conn.CloseNow()
+
+	lines := parseLogLines(t, buf.String())
+	require.Len(t, lines, 1)
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &raw))
+	_, hasDuration := raw["duration_ms"]
+	require.False(t, hasDuration)
+
+	entries := parseLogEntries(t, buf.String())
+	require.Equal(t, "WS", entries[0].Method)
+	require.Equal(t, wsURL, entries[0].Path)
+	require.Equal(t, "blaze-all-ok", entries[0].RequestID)
+	require.Equal(t, http.StatusSwitchingProtocols, entries[0].Status)
+	require.Nil(t, entries[0].DurationMs)
+	require.Zero(t, entries[0].MixinErrorCode)
+	require.Empty(t, entries[0].MixinErrorMessage)
+}
+
 func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
-	buf := captureRequestLog(t)
+	buf := captureRequestLog(t, RequestLogError)
 	oldBlazeURL := blazeURL
 	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
 

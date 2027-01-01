@@ -8,11 +8,25 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/go-resty/resty/v2"
+)
+
+// RequestLogLevel controls which SDK requests are logged.
+type RequestLogLevel int32
+
+const (
+	// RequestLogOff disables request logging (default).
+	RequestLogOff RequestLogLevel = iota
+	// RequestLogError logs only failed REST requests (including HTTP 200
+	// responses with a Mixin error body) and failed Blaze WebSocket handshakes.
+	RequestLogError
+	// RequestLogAll logs all REST requests and Blaze WebSocket handshakes.
+	RequestLogAll
 )
 
 type requestLogEntry struct {
@@ -27,24 +41,26 @@ type requestLogEntry struct {
 }
 
 var (
-	requestLogEnabled atomic.Bool
-	requestLogMu      sync.Mutex
-	requestLogWriter  io.Writer = os.Stderr
+	requestLogLevel  atomic.Int32
+	requestLogMu     sync.Mutex
+	requestLogWriter io.Writer = os.Stderr
 )
 
-// UseRequestLog enables or disables writing JSON Lines logs for failed REST
-// requests made through the SDK's HTTP client (including HTTP 200 responses
-// containing a Mixin error body) and failed Blaze WebSocket handshakes.
-// Request logging is disabled by default. When enabled without a writer, logs
-// are written to os.Stderr. Passing one or more writers directs output to them.
-func UseRequestLog(enabled bool, writers ...io.Writer) {
+// UseRequestLog configures JSON Lines request logging for REST requests made
+// through the SDK's HTTP client and Blaze WebSocket handshakes.
+// Logging is disabled (RequestLogOff) by default. When enabled without a writer,
+// logs are written to os.Stderr. Passing one or more writers directs output to them.
+func UseRequestLog(level RequestLogLevel, writers ...io.Writer) {
 	requestLogMu.Lock()
 	defer requestLogMu.Unlock()
 
-	if !enabled {
-		requestLogEnabled.Store(false)
+	if level <= RequestLogOff {
+		requestLogLevel.Store(int32(RequestLogOff))
 		requestLogWriter = os.Stderr
 		return
+	}
+	if level >= RequestLogAll {
+		level = RequestLogAll
 	}
 
 	var valid []io.Writer
@@ -61,10 +77,27 @@ func UseRequestLog(enabled bool, writers ...io.Writer) {
 	default:
 		requestLogWriter = io.MultiWriter(valid...)
 	}
-	requestLogEnabled.Store(true)
+	requestLogLevel.Store(int32(level))
 }
 
-func writeRequestLogEntry(entry requestLogEntry) {
+func parseRequestLogLevel(raw string) (RequestLogLevel, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "off", "none":
+		return RequestLogOff, true
+	case "1", "error":
+		return RequestLogError, true
+	case "2", "all":
+		return RequestLogAll, true
+	default:
+		return RequestLogOff, false
+	}
+}
+
+func currentRequestLogLevel() RequestLogLevel {
+	return RequestLogLevel(requestLogLevel.Load())
+}
+
+func writeRequestLogEntry(entry requestLogEntry, isError bool) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -74,14 +107,16 @@ func writeRequestLogEntry(entry requestLogEntry) {
 
 	requestLogMu.Lock()
 	defer requestLogMu.Unlock()
-	if !requestLogEnabled.Load() || requestLogWriter == nil {
+	level := currentRequestLogLevel()
+	if level == RequestLogOff || (!isError && level < RequestLogAll) || requestLogWriter == nil {
 		return
 	}
 	_, _ = requestLogWriter.Write(buf.Bytes())
 }
 
 func logRequestSuccess(resp *resty.Response) {
-	if !requestLogEnabled.Load() || resp == nil {
+	level := currentRequestLogLevel()
+	if level == RequestLogOff || resp == nil {
 		return
 	}
 
@@ -100,18 +135,21 @@ func logRequestSuccess(resp *resty.Response) {
 		errorMessage = io.ErrUnexpectedEOF.Error()
 	case resp.Request != nil && expectJSONResponse(resp.Request.Context()) && unmarshalErr != nil:
 		errorMessage = unmarshalErr.Error()
-	default:
+	}
+
+	isError := errorCode != 0 || errorMessage != ""
+	if !isError && level < RequestLogAll {
 		return
 	}
 
 	entry := buildRequestLogEntry(resp.Request, resp)
 	entry.MixinErrorCode = errorCode
 	entry.MixinErrorMessage = errorMessage
-	writeRequestLogEntry(entry)
+	writeRequestLogEntry(entry, isError)
 }
 
 func logRequestError(req *resty.Request, err error) {
-	if !requestLogEnabled.Load() {
+	if currentRequestLogLevel() == RequestLogOff {
 		return
 	}
 
@@ -134,7 +172,7 @@ func logRequestError(req *resty.Request, err error) {
 		entry.MixinErrorMessage = cause.Error()
 	}
 
-	writeRequestLogEntry(entry)
+	writeRequestLogEntry(entry, true)
 }
 
 func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEntry {
@@ -170,7 +208,8 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 }
 
 func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error) {
-	if !requestLogEnabled.Load() || err == nil {
+	level := currentRequestLogLevel()
+	if level == RequestLogOff || (err == nil && level < RequestLogAll) {
 		return
 	}
 
@@ -178,7 +217,7 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 	var body []byte
 	if resp != nil {
 		status = resp.StatusCode
-		if resp.Body != nil {
+		if err != nil && resp.Body != nil {
 			body, _ = io.ReadAll(resp.Body)
 		}
 	}
@@ -191,14 +230,16 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 		Status:    status,
 	}
 
-	if mixinErr, _ := extractMixinError(body); mixinErr != nil {
-		entry.MixinErrorCode = mixinErr.Code
-		entry.MixinErrorMessage = mixinErr.Description
-	} else {
-		entry.MixinErrorMessage = err.Error()
+	if err != nil {
+		if mixinErr, _ := extractMixinError(body); mixinErr != nil {
+			entry.MixinErrorCode = mixinErr.Code
+			entry.MixinErrorMessage = mixinErr.Description
+		} else {
+			entry.MixinErrorMessage = err.Error()
+		}
 	}
 
-	writeRequestLogEntry(entry)
+	writeRequestLogEntry(entry, err != nil)
 }
 
 func extractRequestMethod(req *resty.Request) string {
