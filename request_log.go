@@ -37,8 +37,9 @@ var (
 	processPathVal  string
 )
 
-// UseRequestLog enables or disables writing JSON Lines request logs to os.Stdout
-// for REST requests made through the SDK's HTTP client and Blaze WebSocket handshakes.
+// UseRequestLog enables or disables writing JSON Lines logs to os.Stdout for
+// failed REST requests made through the SDK's HTTP client (including HTTP 200
+// responses containing a Mixin error body) and failed Blaze WebSocket handshakes.
 // Request logging is disabled by default.
 func UseRequestLog(enabled bool) {
 	requestLogEnabled.Store(enabled)
@@ -82,21 +83,28 @@ func logRequestSuccess(resp *resty.Response) {
 		return
 	}
 
-	entry := buildRequestLogEntry(resp.Request, resp)
+	var (
+		errorCode    int
+		errorMessage string
+	)
 	mixinErr, unmarshalErr := extractMixinError(resp.Body())
-	if mixinErr != nil {
-		entry.ErrorCode = mixinErr.Code
-		entry.ErrorMessage = mixinErr.Description
-	} else if resp.IsError() {
-		entry.ErrorMessage = resp.Status()
-	} else if resp.Request != nil && expectJSONResponse(resp.Request.Context()) {
-		if len(resp.Body()) == 0 {
-			entry.ErrorMessage = io.ErrUnexpectedEOF.Error()
-		} else if unmarshalErr != nil {
-			entry.ErrorMessage = unmarshalErr.Error()
-		}
+	switch {
+	case mixinErr != nil:
+		errorCode = mixinErr.Code
+		errorMessage = mixinErr.Description
+	case resp.IsError():
+		errorMessage = resp.Status()
+	case resp.Request != nil && expectJSONResponse(resp.Request.Context()) && len(resp.Body()) == 0:
+		errorMessage = io.ErrUnexpectedEOF.Error()
+	case resp.Request != nil && expectJSONResponse(resp.Request.Context()) && unmarshalErr != nil:
+		errorMessage = unmarshalErr.Error()
+	default:
+		return
 	}
 
+	entry := buildRequestLogEntry(resp.Request, resp)
+	entry.ErrorCode = errorCode
+	entry.ErrorMessage = errorMessage
 	writeRequestLogEntry(entry)
 }
 
@@ -161,7 +169,7 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 }
 
 func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error) {
-	if !requestLogEnabled.Load() {
+	if !requestLogEnabled.Load() || err == nil {
 		return
 	}
 
@@ -169,7 +177,7 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 	var body []byte
 	if resp != nil {
 		status = resp.StatusCode
-		if err != nil && resp.Body != nil {
+		if resp.Body != nil {
 			body, _ = io.ReadAll(resp.Body)
 		}
 	}
@@ -183,13 +191,11 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 		Status:    status,
 	}
 
-	if err != nil {
-		if mixinErr, _ := extractMixinError(body); mixinErr != nil {
-			entry.ErrorCode = mixinErr.Code
-			entry.ErrorMessage = mixinErr.Description
-		} else {
-			entry.ErrorMessage = err.Error()
-		}
+	if mixinErr, _ := extractMixinError(body); mixinErr != nil {
+		entry.ErrorCode = mixinErr.Code
+		entry.ErrorMessage = mixinErr.Description
+	} else {
+		entry.ErrorMessage = err.Error()
 	}
 
 	writeRequestLogEntry(entry)

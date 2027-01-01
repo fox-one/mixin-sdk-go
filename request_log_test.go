@@ -98,7 +98,7 @@ func TestRequestLog_DefaultDisabledAndToggle(t *testing.T) {
 	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
-		_, _ = w.Write([]byte(`{"data":{}}`))
+		_, _ = w.Write([]byte(`{"error":{"status":401,"code":401,"description":"Unauthorized."}}`))
 	})
 
 	buf := &syncBuffer{}
@@ -116,25 +116,24 @@ func TestRequestLog_DefaultDisabledAndToggle(t *testing.T) {
 
 	UseRequestLog(false)
 	client := NewFromAccessToken("token")
-	require.NoError(t, client.Get(WithRequestID(context.Background(), "disabled-1"), "/first", nil, nil))
+	require.Error(t, client.Get(WithRequestID(context.Background(), "disabled-1"), "/first", nil, nil))
 	require.Empty(t, buf.String())
 
 	UseRequestLog(true)
-	require.NoError(t, client.Get(WithRequestID(context.Background(), "enabled-1"), "/second", nil, nil))
+	require.Error(t, client.Get(WithRequestID(context.Background(), "enabled-1"), "/second", nil, nil))
 
 	UseRequestLog(false)
-	require.NoError(t, client.Get(WithRequestID(context.Background(), "disabled-2"), "/third", nil, nil))
+	require.Error(t, client.Get(WithRequestID(context.Background(), "disabled-2"), "/third", nil, nil))
 
 	entries := parseLogEntries(t, buf.String())
 	require.Len(t, entries, 1)
 	require.Equal(t, "enabled-1", entries[0].RequestID)
 }
 
-func TestRequestLog_SuccessAndQueryParams(t *testing.T) {
+func TestRequestLog_SuccessNotLogged(t *testing.T) {
 	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
-		time.Sleep(5 * time.Millisecond)
 		_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
 	})
 	buf := captureRequestLog(t)
@@ -148,17 +147,31 @@ func TestRequestLog_SuccessAndQueryParams(t *testing.T) {
 	}, &out)
 	require.NoError(t, err)
 	require.True(t, out["ok"])
+	require.Empty(t, buf.String(), "successful requests must not be logged")
+}
+
+func TestRequestLog_MixinErrorOnHTTP200AndQueryParams(t *testing.T) {
+	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
+		time.Sleep(5 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"error":{"status":400,"code":20117,"description":"Insufficient balance."}}`))
+	})
+	buf := captureRequestLog(t)
+
+	client := NewFromAccessToken("token")
+	ctx := WithRequestID(context.Background(), "req-mixin-err")
+	err := client.Get(ctx, "/safe/outputs", map[string]string{
+		"limit": "100",
+		"state": "unspent",
+	}, nil)
+	require.Error(t, err)
+	require.True(t, IsErrorCodes(err, InsufficientBalance))
 
 	lines := parseLogLines(t, buf.String())
 	require.Len(t, lines, 1)
 	require.NotContains(t, lines[0], `\u0026`, "query separator & must not be HTML-escaped")
-
-	var raw map[string]any
-	require.NoError(t, json.Unmarshal([]byte(lines[0]), &raw))
-	_, hasErrCode := raw["error_code"]
-	_, hasErrMsg := raw["error_message"]
-	require.False(t, hasErrCode)
-	require.False(t, hasErrMsg)
 
 	entries := parseLogEntries(t, buf.String())
 	e := entries[0]
@@ -170,36 +183,10 @@ func TestRequestLog_SuccessAndQueryParams(t *testing.T) {
 	require.True(t, filepath.IsAbs(e.Process))
 	require.Equal(t, http.MethodGet, e.Method)
 	require.Equal(t, "/safe/outputs?limit=100&state=unspent", e.Path)
-	require.Equal(t, "req-success-1", e.RequestID)
+	require.Equal(t, "req-mixin-err", e.RequestID)
 	require.Equal(t, http.StatusOK, e.Status)
 	require.NotNil(t, e.DurationMs)
 	require.GreaterOrEqual(t, *e.DurationMs, int64(5))
-	require.Zero(t, e.ErrorCode)
-	require.Empty(t, e.ErrorMessage)
-}
-
-func TestRequestLog_MixinErrorOnHTTP200(t *testing.T) {
-	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"error":{"status":400,"code":20117,"description":"Insufficient balance."}}`))
-	})
-	buf := captureRequestLog(t)
-
-	client := NewFromAccessToken("token")
-	ctx := WithRequestID(context.Background(), "req-mixin-err")
-	err := client.Post(ctx, "/safe/transactions", map[string]string{"a": "b"}, nil)
-	require.Error(t, err)
-	require.True(t, IsErrorCodes(err, InsufficientBalance))
-
-	entries := parseLogEntries(t, buf.String())
-	require.Len(t, entries, 1)
-	e := entries[0]
-	require.Equal(t, http.MethodPost, e.Method)
-	require.Equal(t, "/safe/transactions", e.Path)
-	require.Equal(t, "req-mixin-err", e.RequestID)
-	require.Equal(t, http.StatusOK, e.Status)
 	require.Equal(t, InsufficientBalance, e.ErrorCode)
 	require.Equal(t, "Insufficient balance.", e.ErrorMessage)
 }
@@ -246,22 +233,17 @@ func TestRequestLog_InvalidJSONOnHTTP200(t *testing.T) {
 	err := client.Get(WithRequestID(context.Background(), "req-bad-json"), "/bad", nil, nil)
 	require.Error(t, err)
 
-	// 2. Raw Resty call (Client.Request) allows non-JSON HTTP 200 without logging an error
+	// 2. Raw Resty call (Client.Request) allows non-JSON HTTP 200 and is not logged as a failure
 	_, err = client.Request(WithRequestID(context.Background(), "req-raw-text")).Get("/raw")
 	require.NoError(t, err)
 
 	entries := parseLogEntries(t, buf.String())
-	require.Len(t, entries, 2)
+	require.Len(t, entries, 1)
 
 	require.Equal(t, "req-bad-json", entries[0].RequestID)
 	require.Equal(t, http.StatusOK, entries[0].Status)
 	require.Zero(t, entries[0].ErrorCode)
 	require.Contains(t, entries[0].ErrorMessage, "invalid character")
-
-	require.Equal(t, "req-raw-text", entries[1].RequestID)
-	require.Equal(t, http.StatusOK, entries[1].Status)
-	require.Zero(t, entries[1].ErrorCode)
-	require.Empty(t, entries[1].ErrorMessage)
 }
 
 type failingVerifier struct{}
@@ -341,33 +323,29 @@ func TestRequestLog_ConcurrentWrites(t *testing.T) {
 	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
-		_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+		_, _ = w.Write([]byte(`{"error":{"status":400,"code":20117,"description":"Insufficient balance."}}`))
 	})
 	buf := captureRequestLog(t)
 
 	client := NewFromAccessToken("token")
 	const total = 50
 	var wg sync.WaitGroup
-	errCh := make(chan error, total)
 	for i := range total {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			ctx := WithRequestID(context.Background(), fmt.Sprintf("concurrent-%d", idx))
-			errCh <- client.Get(ctx, "/concurrent", map[string]string{"i": fmt.Sprintf("%d", idx)}, nil)
+			_ = client.Get(ctx, "/concurrent", map[string]string{"i": fmt.Sprintf("%d", idx)}, nil)
 		}(i)
 	}
 	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		require.NoError(t, err)
-	}
 
 	entries := parseLogEntries(t, buf.String())
 	require.Len(t, entries, total)
 	seen := make(map[string]struct{}, total)
 	for _, e := range entries {
 		require.Equal(t, http.StatusOK, e.Status)
+		require.Equal(t, InsufficientBalance, e.ErrorCode)
 		seen[e.RequestID] = struct{}{}
 	}
 	require.Len(t, seen, total)
@@ -377,7 +355,11 @@ func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
-		_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+		if r.URL.Path == "/ok" {
+			_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"error":{"status":404,"code":404,"description":"Not found."}}`))
 	}))
 	defer srv.Close()
 
@@ -404,29 +386,33 @@ func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
 
 	// Default (unset): no JSON request log line written to stdout
 	defaultOut := runHelper("")
-	require.NotContains(t, defaultOut, `"request_id":"env-stdout-req"`)
+	require.NotContains(t, defaultOut, `"request_id":"env-stdout-fail"`)
 
 	// Explicit false: no JSON request log line written to stdout
 	falseOut := runHelper("false")
-	require.NotContains(t, falseOut, `"request_id":"env-stdout-req"`)
+	require.NotContains(t, falseOut, `"request_id":"env-stdout-fail"`)
 
-	// Enabled via MIXIN_SDK_REQUEST_LOG=true: valid JSON line written to os.Stdout
+	// Enabled via MIXIN_SDK_REQUEST_LOG=true: only failed request written to os.Stdout
 	trueOut := runHelper("true")
+	require.NotContains(t, trueOut, `"request_id":"env-stdout-ok"`)
+
 	var found *requestLogEntry
 	for _, line := range parseLogLines(t, trueOut) {
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}
 		var e requestLogEntry
-		if err := json.Unmarshal([]byte(line), &e); err == nil && e.RequestID == "env-stdout-req" {
+		if err := json.Unmarshal([]byte(line), &e); err == nil && e.RequestID == "env-stdout-fail" {
 			found = &e
 			break
 		}
 	}
-	require.NotNil(t, found, "expected JSON log line in stdout, got: %s", trueOut)
+	require.NotNil(t, found, "expected JSON log line for failed request in stdout, got: %s", trueOut)
 	require.Equal(t, http.MethodGet, found.Method)
-	require.Equal(t, "/stdout-check?k=v", found.Path)
+	require.Equal(t, "/fail?k=v", found.Path)
 	require.Equal(t, http.StatusOK, found.Status)
+	require.Equal(t, EndpointNotFound, found.ErrorCode)
+	require.Equal(t, "Not found.", found.ErrorMessage)
 	require.True(t, filepath.IsAbs(found.Process))
 }
 
@@ -437,5 +423,6 @@ func TestRequestLogStdoutHelper(t *testing.T) {
 
 	httpClient.SetBaseURL(os.Getenv("HELPER_API_URL"))
 	client := NewFromAccessToken("token")
-	require.NoError(t, client.Get(WithRequestID(context.Background(), "env-stdout-req"), "/stdout-check", map[string]string{"k": "v"}, nil))
+	require.NoError(t, client.Get(WithRequestID(context.Background(), "env-stdout-ok"), "/ok", nil, nil))
+	require.Error(t, client.Get(WithRequestID(context.Background(), "env-stdout-fail"), "/fail", map[string]string{"k": "v"}, nil))
 }

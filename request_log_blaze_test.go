@@ -21,7 +21,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 
 	client := NewFromAccessToken("token")
 
-	// 1. Successful WebSocket handshake
+	// 1. Successful WebSocket handshake (must NOT be logged)
 	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"Mixin-Blaze-1"}})
 		if err != nil {
@@ -37,6 +37,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	conn, err := connectMixinBlaze(WithRequestID(context.Background(), "blaze-ok"), client, func() {})
 	require.NoError(t, err)
 	_ = conn.CloseNow()
+	require.Empty(t, buf.String(), "successful WS handshake must not be logged")
 
 	// 2. Handshake rejected with Mixin JSON error (401)
 	errJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +75,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	require.Error(t, err)
 
 	lines := parseLogLines(t, buf.String())
-	require.Len(t, lines, 4)
+	require.Len(t, lines, 3)
 
 	// Ensure duration_ms is omitted on all WS entries
 	for i, line := range lines {
@@ -86,38 +87,29 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 
 	entries := parseLogEntries(t, buf.String())
 
-	// Entry 1: success
+	// Entry 1: Mixin 401 JSON error
 	require.Equal(t, "WS", entries[0].Method)
-	require.Equal(t, wsURL, entries[0].Path)
-	require.Equal(t, "blaze-ok", entries[0].RequestID)
-	require.Equal(t, http.StatusSwitchingProtocols, entries[0].Status)
-	require.Nil(t, entries[0].DurationMs)
-	require.Zero(t, entries[0].ErrorCode)
-	require.Empty(t, entries[0].ErrorMessage)
+	require.Equal(t, errJSONURL, entries[0].Path)
+	require.Equal(t, "blaze-401", entries[0].RequestID)
+	require.Equal(t, http.StatusUnauthorized, entries[0].Status)
+	require.Equal(t, Unauthorized, entries[0].ErrorCode)
+	require.Equal(t, "Unauthorized.", entries[0].ErrorMessage)
 
-	// Entry 2: Mixin 401 JSON error
+	// Entry 2: non-JSON 502 error
 	require.Equal(t, "WS", entries[1].Method)
-	require.Equal(t, errJSONURL, entries[1].Path)
-	require.Equal(t, "blaze-401", entries[1].RequestID)
-	require.Equal(t, http.StatusUnauthorized, entries[1].Status)
-	require.Equal(t, Unauthorized, entries[1].ErrorCode)
-	require.Equal(t, "Unauthorized.", entries[1].ErrorMessage)
+	require.Equal(t, errHTMLURL, entries[1].Path)
+	require.Equal(t, "blaze-502", entries[1].RequestID)
+	require.Equal(t, http.StatusBadGateway, entries[1].Status)
+	require.Zero(t, entries[1].ErrorCode)
+	require.NotEmpty(t, entries[1].ErrorMessage)
 
-	// Entry 3: non-JSON 502 error
+	// Entry 3: transport error
 	require.Equal(t, "WS", entries[2].Method)
-	require.Equal(t, errHTMLURL, entries[2].Path)
-	require.Equal(t, "blaze-502", entries[2].RequestID)
-	require.Equal(t, http.StatusBadGateway, entries[2].Status)
+	require.Equal(t, closedURL, entries[2].Path)
+	require.Equal(t, "blaze-net-err", entries[2].RequestID)
+	require.Zero(t, entries[2].Status)
 	require.Zero(t, entries[2].ErrorCode)
 	require.NotEmpty(t, entries[2].ErrorMessage)
-
-	// Entry 4: transport error
-	require.Equal(t, "WS", entries[3].Method)
-	require.Equal(t, closedURL, entries[3].Path)
-	require.Equal(t, "blaze-net-err", entries[3].RequestID)
-	require.Zero(t, entries[3].Status)
-	require.Zero(t, entries[3].ErrorCode)
-	require.NotEmpty(t, entries[3].ErrorMessage)
 }
 
 func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
