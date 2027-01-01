@@ -71,3 +71,10 @@ func TestRequestLog_LockTimeoutDoesNotBlockRequests(t *testing.T) {
 	require.Len(t, entries, 1)
 	require.Equal(t, "after-unlock", entries[0].RequestID)
 }
+
+func TestRequestLog_CreatedFileMode0666(t *testing.T) {
+	logPath := useTempRequestLogFile(t)
+	info, err := os.Stat(logPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o666), info.Mode().Perm())
+}
