@@ -4,7 +4,7 @@ package mixin
 
 import "os"
 
-func lockFile(*os.File) error {
+func tryLockFile(*os.File) error {
 	return nil
 }
 

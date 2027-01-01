@@ -8,12 +8,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func lockFile(f *os.File) error {
+func tryLockFile(f *os.File) error {
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX)
-		if err != unix.EINTR {
-			return err
+		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == unix.EINTR {
+			continue
 		}
+		if err == unix.EWOULDBLOCK || err == unix.EAGAIN {
+			return errFileLockBusy
+		}
+		return err
 	}
 }
 

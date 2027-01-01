@@ -119,3 +119,41 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	require.Zero(t, entries[3].ErrorCode)
 	require.NotEmpty(t, entries[3].ErrorMessage)
 }
+
+func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
+	logPath := useTempRequestLogFile(t)
+	oldBlazeURL := blazeURL
+	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
+
+	UseBlazeURL("wss://a.invalid")
+	client := NewFromAccessToken("token")
+
+	_, err := connectMixinBlaze(
+		WithRequestID(context.Background(), "blaze-route-switch"),
+		client,
+		func() {},
+		func(opts *websocket.DialOptions) {
+			opts.HTTPClient = &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					UseBlazeURL("wss://b.invalid")
+					return &http.Response{
+						StatusCode: http.StatusBadGateway,
+						Status:     "502 Bad Gateway",
+						Header:     make(http.Header),
+						Body:       http.NoBody,
+						Request:    r,
+					}, nil
+				}),
+			}
+		},
+	)
+	require.Error(t, err)
+
+	entries := readLogEntries(t, logPath)
+	require.Len(t, entries, 1)
+	require.Equal(t, "WS", entries[0].Method)
+	require.Equal(t, "wss://a.invalid", entries[0].Path)
+	require.Equal(t, "blaze-route-switch", entries[0].RequestID)
+	require.Equal(t, http.StatusBadGateway, entries[0].Status)
+	require.Nil(t, entries[0].DurationMs)
+}

@@ -29,7 +29,7 @@ func AuthorizeEd25519(ctx context.Context, clientID, clientSecret string, code s
 		"ed25519":       ed25519Encoding.EncodeToString(public),
 	}
 
-	resp, err := Request(ctx).SetBody(params).Post("/oauth/token")
+	resp, err := Request(withExpectJSON(ctx)).SetBody(params).Post("/oauth/token")
 	if err != nil {
 		return nil, err
 	}

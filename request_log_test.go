@@ -425,3 +425,84 @@ func TestRequestLog_EnvInitFailureWarnsWithoutPanic(t *testing.T) {
 	require.NoError(t, err, "process must not panic when MIXIN_SDK_REQUEST_LOG_FILE fails")
 	require.Contains(t, string(out), "mixin-sdk-go: failed to open request log file")
 }
+
+func TestRequestLog_InvalidJSONOnHTTP200(t *testing.T) {
+	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "oops")
+	})
+	logPath := useTempRequestLogFile(t)
+
+	client := NewFromAccessToken("token")
+
+	// 1. SDK JSON call (Client.Get) logs decode error on invalid JSON
+	err := client.Get(WithRequestID(context.Background(), "req-bad-json"), "/bad", nil, nil)
+	require.Error(t, err)
+
+	// 2. Raw Resty call (Client.Request) allows non-JSON HTTP 200 without logging an error
+	_, err = client.Request(WithRequestID(context.Background(), "req-raw-text")).Get("/raw")
+	require.NoError(t, err)
+
+	entries := readLogEntries(t, logPath)
+	require.Len(t, entries, 2)
+
+	require.Equal(t, "req-bad-json", entries[0].RequestID)
+	require.Equal(t, http.StatusOK, entries[0].Status)
+	require.Zero(t, entries[0].ErrorCode)
+	require.Contains(t, entries[0].ErrorMessage, "invalid character")
+
+	require.Equal(t, "req-raw-text", entries[1].RequestID)
+	require.Equal(t, http.StatusOK, entries[1].Status)
+	require.Zero(t, entries[1].ErrorCode)
+	require.Empty(t, entries[1].ErrorMessage)
+}
+
+type blockingError struct {
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (e *blockingError) Error() string {
+	e.once.Do(func() {
+		close(e.entered)
+		<-e.release
+	})
+	return "simulated transport failure"
+}
+
+func TestRequestLog_SwitchDuringInFlightEntryDoesNotLoseLog(t *testing.T) {
+	dir := t.TempDir()
+	log1 := filepath.Join(dir, "log1.jsonl")
+	log2 := filepath.Join(dir, "log2.jsonl")
+	t.Cleanup(func() { _ = UseRequestLogFile("") })
+	require.NoError(t, UseRequestLogFile(log1))
+
+	bErr := &blockingError{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	prevTransport := GetClient().Transport
+	GetClient().Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, bErr
+	})
+	t.Cleanup(func() { GetClient().Transport = prevTransport })
+
+	client := NewFromAccessToken("token")
+	done := make(chan error, 1)
+	go func() {
+		done <- client.Get(WithRequestID(context.Background(), "req-switch"), "/switch", nil, nil)
+	}()
+
+	<-bErr.entered
+	require.NoError(t, UseRequestLogFile(log2))
+	close(bErr.release)
+	require.Error(t, <-done)
+
+	e1 := readLogEntries(t, log1)
+	e2 := readLogEntries(t, log2)
+	require.Equal(t, 1, len(e1)+len(e2), "switching log file must not lose in-flight entry")
+	require.Len(t, e2, 1)
+	require.Equal(t, "req-switch", e2[0].RequestID)
+}

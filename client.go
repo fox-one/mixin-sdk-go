@@ -75,7 +75,7 @@ func (c *Client) authContext(ctx context.Context) context.Context {
 }
 
 func (c *Client) Get(ctx context.Context, uri string, params map[string]string, resp any) error {
-	r, err := c.Request(ctx).SetQueryParams(params).Get(uri)
+	r, err := c.Request(withExpectJSON(ctx)).SetQueryParams(params).Get(uri)
 	if err != nil {
 		if requestID := extractRequestID(r); requestID != "" {
 			return WrapErrWithRequestID(err, requestID)
@@ -88,7 +88,7 @@ func (c *Client) Get(ctx context.Context, uri string, params map[string]string, 
 }
 
 func (c *Client) Post(ctx context.Context, uri string, body any, resp any) error {
-	r, err := c.Request(ctx).SetBody(body).Post(uri)
+	r, err := c.Request(withExpectJSON(ctx)).SetBody(body).Post(uri)
 	if err != nil {
 		if requestID := extractRequestID(r); requestID != "" {
 			return WrapErrWithRequestID(err, requestID)

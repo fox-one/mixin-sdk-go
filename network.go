@@ -50,7 +50,7 @@ type Ticker struct {
 // Signed with the client's credential; create the client with
 // NewFromKeystore, NewFromAccessToken or NewFromOauthKeystore.
 func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
-	resp, err := c.Request(ctx).Get("/network")
+	resp, err := c.Request(withExpectJSON(ctx)).Get("/network")
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (c *Client) ReadNetworkInfo(ctx context.Context) (*NetworkInfo, error) {
 func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAsset, error) {
 	uri := fmt.Sprintf("/network/assets/%s", assetID)
 
-	resp, err := c.Request(ctx).Get(uri)
+	resp, err := c.Request(withExpectJSON(ctx)).Get(uri)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (c *Client) ReadNetworkAsset(ctx context.Context, assetID string) (*SafeAss
 
 // ReadTopNetworkAssets read top network assets
 func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error) {
-	resp, err := c.Request(ctx).Get("/network/assets/top")
+	resp, err := c.Request(withExpectJSON(ctx)).Get("/network/assets/top")
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (c *Client) ReadTopNetworkAssets(ctx context.Context) ([]*SafeAsset, error)
 func (c *Client) ReadNetworkAssetsBySymbol(ctx context.Context, symbol string) ([]*SafeAsset, error) {
 	uri := fmt.Sprintf("/network/assets/search/%s", symbol)
 
-	resp, err := c.Request(ctx).Get(uri)
+	resp, err := c.Request(withExpectJSON(ctx)).Get(uri)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (c *Client) ReadTicker(ctx context.Context, assetID string, offset time.Tim
 	if !offset.IsZero() {
 		params["offset"] = offset.Format(time.RFC3339Nano)
 	}
-	resp, err := c.Request(ctx).SetQueryParams(params).Get("/network/ticker")
+	resp, err := c.Request(withExpectJSON(ctx)).SetQueryParams(params).Get("/network/ticker")
 	if err != nil {
 		return nil, err
 	}
