@@ -12,7 +12,6 @@ const (
 	verifierKey
 	requestIdKey
 	mixinnetHostKey
-	expectJSONResponseKey
 )
 
 func WithSigner(ctx context.Context, s Signer) context.Context {
@@ -37,16 +36,4 @@ func RequestIdFromContext(ctx context.Context) string {
 	}
 
 	return newRequestID()
-}
-
-func withExpectJSON(ctx context.Context) context.Context {
-	return context.WithValue(ctx, expectJSONResponseKey, true)
-}
-
-func expectJSONResponse(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	v, _ := ctx.Value(expectJSONResponseKey).(bool)
-	return v
 }

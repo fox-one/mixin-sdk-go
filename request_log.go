@@ -131,9 +131,7 @@ func logRequestSuccess(resp *resty.Response) {
 		errorMessage = mixinErr.Description
 	case resp.IsError():
 		errorMessage = resp.Status()
-	case resp.Request != nil && expectJSONResponse(resp.Request.Context()) && len(resp.Body()) == 0:
-		errorMessage = io.ErrUnexpectedEOF.Error()
-	case resp.Request != nil && expectJSONResponse(resp.Request.Context()) && unmarshalErr != nil:
+	case unmarshalErr != nil:
 		errorMessage = unmarshalErr.Error()
 	}
 

@@ -304,14 +304,8 @@ func TestRequestLog_InvalidJSONOnHTTP200(t *testing.T) {
 	buf := captureRequestLog(t, RequestLogError)
 
 	client := NewFromAccessToken("token")
-
-	// 1. SDK JSON call (Client.Get) logs decode error on invalid JSON
 	err := client.Get(WithRequestID(context.Background(), "req-bad-json"), "/bad", nil, nil)
 	require.Error(t, err)
-
-	// 2. Raw Resty call (Client.Request) allows non-JSON HTTP 200 and is not logged as a failure
-	_, err = client.Request(WithRequestID(context.Background(), "req-raw-text")).Get("/raw")
-	require.NoError(t, err)
 
 	entries := parseLogEntries(t, buf.String())
 	require.Len(t, entries, 1)

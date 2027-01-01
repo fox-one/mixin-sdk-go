@@ -42,7 +42,7 @@ type (
 
 // ReadSafeCollection reads from Mixin's public API.
 func (c *Client) ReadSafeCollection(ctx context.Context, collectionHash string) (*SafeCollection, error) {
-	resp, err := c.Request(withExpectJSON(ctx)).Get("/safe/inscriptions/collections/" + collectionHash)
+	resp, err := c.Request(ctx).Get("/safe/inscriptions/collections/" + collectionHash)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +57,7 @@ func (c *Client) ReadSafeCollection(ctx context.Context, collectionHash string) 
 
 // ReadSafeCollectible reads from Mixin's public API.
 func (c *Client) ReadSafeCollectible(ctx context.Context, inscriptionHash string) (*SafeCollectible, error) {
-	resp, err := c.Request(withExpectJSON(ctx)).Get("/safe/inscriptions/items/" + inscriptionHash)
+	resp, err := c.Request(ctx).Get("/safe/inscriptions/items/" + inscriptionHash)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (c *Client) ReadSafeCollectibles(ctx context.Context, collectionHash string
 		params["offset"] = strconv.Itoa(offset)
 	}
 
-	resp, err := c.Request(withExpectJSON(ctx)).SetQueryParams(params).Get("/safe/inscriptions/collections/" + collectionHash + "/items")
+	resp, err := c.Request(ctx).SetQueryParams(params).Get("/safe/inscriptions/collections/" + collectionHash + "/items")
 	if err != nil {
 		return nil, err
 	}

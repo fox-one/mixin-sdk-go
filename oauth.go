@@ -14,7 +14,7 @@ func AuthorizeToken(ctx context.Context, clientID, clientSecret string, code str
 		"code_verifier": verifier,
 	}
 
-	resp, err := Request(withExpectJSON(ctx)).SetBody(params).Post("/oauth/token")
+	resp, err := Request(ctx).SetBody(params).Post("/oauth/token")
 	if err != nil {
 		return "", "", err
 	}
