@@ -55,15 +55,16 @@ func captureRequestLog(t *testing.T) *syncBuffer {
 	buf := &syncBuffer{}
 	requestLogMu.Lock()
 	prevWriter := requestLogWriter
-	requestLogWriter = buf
-	requestLogMu.Unlock()
 	prevEnabled := requestLogEnabled.Load()
-	UseRequestLog(true)
+	requestLogMu.Unlock()
+
+	UseRequestLog(true, buf)
 	t.Cleanup(func() {
-		UseRequestLog(prevEnabled)
-		requestLogMu.Lock()
-		requestLogWriter = prevWriter
-		requestLogMu.Unlock()
+		if prevEnabled {
+			UseRequestLog(true, prevWriter)
+		} else {
+			UseRequestLog(false)
+		}
 	})
 	return buf
 }
@@ -101,33 +102,40 @@ func TestRequestLog_DefaultDisabledAndToggle(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"status":401,"code":401,"description":"Unauthorized."}}`))
 	})
 
-	buf := &syncBuffer{}
-	requestLogMu.Lock()
-	prevWriter := requestLogWriter
-	requestLogWriter = buf
-	requestLogMu.Unlock()
-	prevEnabled := requestLogEnabled.Load()
-	t.Cleanup(func() {
-		UseRequestLog(prevEnabled)
-		requestLogMu.Lock()
-		requestLogWriter = prevWriter
-		requestLogMu.Unlock()
-	})
+	buf1 := &syncBuffer{}
+	buf2 := &syncBuffer{}
+	t.Cleanup(func() { UseRequestLog(false) })
 
 	UseRequestLog(false)
 	client := NewFromAccessToken("token")
 	require.Error(t, client.Get(WithRequestID(context.Background(), "disabled-1"), "/first", nil, nil))
-	require.Empty(t, buf.String())
+	require.Empty(t, buf1.String())
 
-	UseRequestLog(true)
+	UseRequestLog(true, buf1)
 	require.Error(t, client.Get(WithRequestID(context.Background(), "enabled-1"), "/second", nil, nil))
+
+	// Multiple writers receive the same log entry
+	UseRequestLog(true, buf1, buf2)
+	require.Error(t, client.Get(WithRequestID(context.Background(), "enabled-2"), "/multi", nil, nil))
 
 	UseRequestLog(false)
 	require.Error(t, client.Get(WithRequestID(context.Background(), "disabled-2"), "/third", nil, nil))
 
-	entries := parseLogEntries(t, buf.String())
-	require.Len(t, entries, 1)
-	require.Equal(t, "enabled-1", entries[0].RequestID)
+	e1 := parseLogEntries(t, buf1.String())
+	require.Len(t, e1, 2)
+	require.Equal(t, "enabled-1", e1[0].RequestID)
+	require.Equal(t, "enabled-2", e1[1].RequestID)
+
+	e2 := parseLogEntries(t, buf2.String())
+	require.Len(t, e2, 1)
+	require.Equal(t, "enabled-2", e2[0].RequestID)
+
+	// Enabling with no writer defaults back to os.Stderr
+	UseRequestLog(true)
+	requestLogMu.Lock()
+	gotWriter := requestLogWriter
+	requestLogMu.Unlock()
+	require.Equal(t, os.Stderr, gotWriter)
 }
 
 func TestRequestLog_SuccessNotLogged(t *testing.T) {
@@ -351,7 +359,7 @@ func TestRequestLog_ConcurrentWrites(t *testing.T) {
 	require.Len(t, seen, total)
 }
 
-func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
+func TestRequestLog_EnvEnableWritesToStderr(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
@@ -363,11 +371,11 @@ func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	runHelper := func(envVal string) string {
+	runHelper := func(envVal string) (string, string) {
 		t.Helper()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRequestLogStdoutHelper$")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRequestLogStderrHelper$")
 		env := append(os.Environ(),
-			"GO_WANT_STDOUT_HELPER=1",
+			"GO_WANT_STDERR_HELPER=1",
 			"HELPER_API_URL="+srv.URL,
 		)
 		if envVal != "" {
@@ -380,34 +388,35 @@ func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
 		cmd.Stdout = &stdout
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		require.NoErrorf(t, cmd.Run(), "helper failed: stderr=%s", stderr.String())
-		return stdout.String()
+		require.NoErrorf(t, cmd.Run(), "helper failed: stdout=%s stderr=%s", stdout.String(), stderr.String())
+		return stdout.String(), stderr.String()
 	}
 
-	// Default (unset): no JSON request log line written to stdout
-	defaultOut := runHelper("")
-	require.NotContains(t, defaultOut, `"request_id":"env-stdout-fail"`)
+	// Default (unset): no JSON request log line written
+	_, defaultErr := runHelper("")
+	require.NotContains(t, defaultErr, `"request_id":"env-stderr-fail"`)
 
-	// Explicit false: no JSON request log line written to stdout
-	falseOut := runHelper("false")
-	require.NotContains(t, falseOut, `"request_id":"env-stdout-fail"`)
+	// Explicit false: no JSON request log line written
+	_, falseErr := runHelper("false")
+	require.NotContains(t, falseErr, `"request_id":"env-stderr-fail"`)
 
-	// Enabled via MIXIN_SDK_REQUEST_LOG=true: only failed request written to os.Stdout
-	trueOut := runHelper("true")
-	require.NotContains(t, trueOut, `"request_id":"env-stdout-ok"`)
+	// Enabled via MIXIN_SDK_REQUEST_LOG=true: only failed request written to os.Stderr
+	trueOut, trueErr := runHelper("true")
+	require.NotContains(t, trueOut, `"request_id":"env-stderr-fail"`)
+	require.NotContains(t, trueErr, `"request_id":"env-stderr-ok"`)
 
 	var found *requestLogEntry
-	for _, line := range parseLogLines(t, trueOut) {
+	for _, line := range parseLogLines(t, trueErr) {
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}
 		var e requestLogEntry
-		if err := json.Unmarshal([]byte(line), &e); err == nil && e.RequestID == "env-stdout-fail" {
+		if err := json.Unmarshal([]byte(line), &e); err == nil && e.RequestID == "env-stderr-fail" {
 			found = &e
 			break
 		}
 	}
-	require.NotNil(t, found, "expected JSON log line for failed request in stdout, got: %s", trueOut)
+	require.NotNil(t, found, "expected JSON log line for failed request in stderr, got: %s", trueErr)
 	require.Equal(t, http.MethodGet, found.Method)
 	require.Equal(t, "/fail?k=v", found.Path)
 	require.Equal(t, http.StatusOK, found.Status)
@@ -416,13 +425,13 @@ func TestRequestLog_EnvEnableWritesToStdout(t *testing.T) {
 	require.True(t, filepath.IsAbs(found.Process))
 }
 
-func TestRequestLogStdoutHelper(t *testing.T) {
-	if os.Getenv("GO_WANT_STDOUT_HELPER") != "1" {
+func TestRequestLogStderrHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_STDERR_HELPER") != "1" {
 		return
 	}
 
 	httpClient.SetBaseURL(os.Getenv("HELPER_API_URL"))
 	client := NewFromAccessToken("token")
-	require.NoError(t, client.Get(WithRequestID(context.Background(), "env-stdout-ok"), "/ok", nil, nil))
-	require.Error(t, client.Get(WithRequestID(context.Background(), "env-stdout-fail"), "/fail", map[string]string{"k": "v"}, nil))
+	require.NoError(t, client.Get(WithRequestID(context.Background(), "env-stderr-ok"), "/ok", nil, nil))
+	require.Error(t, client.Get(WithRequestID(context.Background(), "env-stderr-fail"), "/fail", map[string]string{"k": "v"}, nil))
 }

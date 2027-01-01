@@ -31,18 +31,42 @@ type requestLogEntry struct {
 var (
 	requestLogEnabled atomic.Bool
 	requestLogMu      sync.Mutex
-	requestLogWriter  io.Writer = os.Stdout
+	requestLogWriter  io.Writer = os.Stderr
 
 	processPathOnce sync.Once
 	processPathVal  string
 )
 
-// UseRequestLog enables or disables writing JSON Lines logs to os.Stdout for
-// failed REST requests made through the SDK's HTTP client (including HTTP 200
-// responses containing a Mixin error body) and failed Blaze WebSocket handshakes.
-// Request logging is disabled by default.
-func UseRequestLog(enabled bool) {
-	requestLogEnabled.Store(enabled)
+// UseRequestLog enables or disables writing JSON Lines logs for failed REST
+// requests made through the SDK's HTTP client (including HTTP 200 responses
+// containing a Mixin error body) and failed Blaze WebSocket handshakes.
+// Request logging is disabled by default. When enabled without a writer, logs
+// are written to os.Stderr. Passing one or more writers directs output to them.
+func UseRequestLog(enabled bool, writers ...io.Writer) {
+	requestLogMu.Lock()
+	defer requestLogMu.Unlock()
+
+	if !enabled {
+		requestLogEnabled.Store(false)
+		requestLogWriter = os.Stderr
+		return
+	}
+
+	var valid []io.Writer
+	for _, w := range writers {
+		if w != nil {
+			valid = append(valid, w)
+		}
+	}
+	switch len(valid) {
+	case 0:
+		requestLogWriter = os.Stderr
+	case 1:
+		requestLogWriter = valid[0]
+	default:
+		requestLogWriter = io.MultiWriter(valid...)
+	}
+	requestLogEnabled.Store(true)
 }
 
 func writeRequestLogEntry(entry requestLogEntry) {
