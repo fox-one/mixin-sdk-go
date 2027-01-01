@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -53,7 +54,10 @@ func RequestAuthorization(ctx context.Context, clientID string, scopes []string,
 		ReadBufferSize: 1024,
 	}
 
-	conn, _, err := dialer.Dial(blazeURL, nil)
+	header := make(http.Header)
+	header.Set("User-Agent", httpClient.Header.Get("User-Agent"))
+
+	conn, _, err := dialer.Dial(blazeURL, header)
 	if err != nil {
 		return nil, err
 	}

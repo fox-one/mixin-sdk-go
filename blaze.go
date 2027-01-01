@@ -90,7 +90,7 @@ type BlazeListener interface {
 type BlazeOption func(dialer *websocket.Dialer)
 
 func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...BlazeOption) error {
-	conn, err := connectMixinBlaze(c, opts...)
+	conn, err := connectMixinBlaze(ctx, c, opts...)
 	if err != nil {
 		return err
 	}
@@ -194,11 +194,12 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 	return g.Wait()
 }
 
-func connectMixinBlaze(s Signer, opts ...BlazeOption) (*websocket.Conn, error) {
-	sig := SignRaw("GET", "/", nil)
-	token := s.SignToken(sig, newRequestID(), time.Minute)
+func connectMixinBlaze(ctx context.Context, s Signer, opts ...BlazeOption) (*websocket.Conn, error) {
 	header := make(http.Header)
-	header.Add("Authorization", "Bearer "+token)
+	header.Set("User-Agent", httpClient.Header.Get("User-Agent"))
+	requestID := ensureRequestID(ctx, header)
+	token := s.SignToken(SignRaw("GET", "/", nil), requestID, time.Minute)
+	header.Set("Authorization", "Bearer "+token)
 
 	dialer := &websocket.Dialer{
 		Subprotocols:   []string{"Mixin-Blaze-1"},
