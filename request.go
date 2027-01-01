@@ -6,9 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -21,24 +18,6 @@ var (
 
 	ErrResponseVerifyFailed = errors.New("response verify failed")
 )
-
-func defaultUserAgent() string {
-	name := "unknown"
-	if len(os.Args) > 0 && os.Args[0] != "" {
-		name = filepath.Base(os.Args[0])
-	}
-	return fmt.Sprintf("%s mixin-sdk-go (%s; %s/%s)",
-		name, runtime.Version(), runtime.GOOS, runtime.GOARCH)
-}
-
-// UseUserAgent sets the User-Agent for REST requests and Blaze handshakes.
-// Call it before starting requests. An empty value restores the SDK default.
-func UseUserAgent(value string) {
-	if value == "" {
-		value = defaultUserAgent()
-	}
-	httpClient.SetHeader("User-Agent", value)
-}
 
 func ensureRequestID(ctx context.Context, header http.Header) string {
 	if id := header.Get(xRequestID); id != "" {
