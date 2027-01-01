@@ -116,7 +116,8 @@ func TestRequestLog_SuccessAndQueryParams(t *testing.T) {
 	require.Equal(t, "/safe/outputs?limit=100&state=unspent", e.Path)
 	require.Equal(t, "req-success-1", e.RequestID)
 	require.Equal(t, http.StatusOK, e.Status)
-	require.GreaterOrEqual(t, e.DurationMs, int64(5))
+	require.NotNil(t, e.DurationMs)
+	require.GreaterOrEqual(t, *e.DurationMs, int64(5))
 	require.Zero(t, e.ErrorCode)
 	require.Empty(t, e.ErrorMessage)
 }
@@ -244,7 +245,8 @@ func TestRequestLog_TransportError(t *testing.T) {
 	require.Zero(t, e.Status)
 	require.Zero(t, e.ErrorCode)
 	require.Contains(t, e.ErrorMessage, "connection refused")
-	require.GreaterOrEqual(t, e.DurationMs, int64(0))
+	require.NotNil(t, e.DurationMs)
+	require.GreaterOrEqual(t, *e.DurationMs, int64(0))
 }
 
 func TestRequestLog_DisableSwitchAndInvalidPath(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,7 +23,7 @@ type requestLogEntry struct {
 	Path         string `json:"path"`
 	RequestID    string `json:"request_id"`
 	Status       int    `json:"status"`
-	DurationMs   int64  `json:"duration_ms"`
+	DurationMs   *int64 `json:"duration_ms,omitempty"`
 	ErrorCode    int    `json:"error_code,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"`
 }
@@ -253,6 +255,7 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 	if duration < 0 {
 		duration = 0
 	}
+	durationMs := duration.Milliseconds()
 
 	return requestLogEntry{
 		Time:       ts.Format(time.RFC3339Nano),
@@ -261,8 +264,44 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 		Path:       extractRequestPath(req),
 		RequestID:  extractRequestIDFromRequest(req),
 		Status:     status,
-		DurationMs: duration.Milliseconds(),
+		DurationMs: &durationMs,
 	}
+}
+
+func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error) {
+	logger := requestLogger.Load()
+	if logger == nil {
+		return
+	}
+
+	var status int
+	var body []byte
+	if resp != nil {
+		status = resp.StatusCode
+		if err != nil && resp.Body != nil {
+			body, _ = io.ReadAll(resp.Body)
+		}
+	}
+
+	entry := requestLogEntry{
+		Time:      time.Now().UTC().Format(time.RFC3339Nano),
+		Process:   currentProcessPath(),
+		Method:    "WS",
+		Path:      targetURL,
+		RequestID: requestID,
+		Status:    status,
+	}
+
+	if err != nil {
+		if mixinErr := extractMixinError(body); mixinErr != nil {
+			entry.ErrorCode = mixinErr.Code
+			entry.ErrorMessage = mixinErr.Description
+		} else {
+			entry.ErrorMessage = err.Error()
+		}
+	}
+
+	_ = logger.writeEntry(entry)
 }
 
 func extractRequestMethod(req *resty.Request) string {

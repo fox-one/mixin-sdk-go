@@ -38,7 +38,8 @@ func connectMixinBlaze(ctx context.Context, s Signer, onPong func(), opts ...Bla
 		}
 	}
 
-	conn, _, err := websocket.Dial(ctx, blazeURL, dialOpts)
+	conn, resp, err := websocket.Dial(ctx, blazeURL, dialOpts)
+	logBlazeConnect(blazeURL, requestID, resp, err)
 	if err != nil {
 		return nil, err
 	}
