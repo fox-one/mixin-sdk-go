@@ -15,7 +15,7 @@ import (
 )
 
 func TestRequestLog_BlazeConnect(t *testing.T) {
-	logPath := useTempRequestLogFile(t)
+	buf := captureRequestLog(t)
 	oldBlazeURL := blazeURL
 	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
 
@@ -73,7 +73,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 	_, err = connectMixinBlaze(WithRequestID(context.Background(), "blaze-net-err"), client, func() {})
 	require.Error(t, err)
 
-	lines := readLogLines(t, logPath)
+	lines := parseLogLines(t, buf.String())
 	require.Len(t, lines, 4)
 
 	// Ensure duration_ms is omitted on all WS entries
@@ -84,7 +84,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 		require.Falsef(t, hasDuration, "WS log line %d should omit duration_ms: %s", i+1, line)
 	}
 
-	entries := readLogEntries(t, logPath)
+	entries := parseLogEntries(t, buf.String())
 
 	// Entry 1: success
 	require.Equal(t, "WS", entries[0].Method)
@@ -121,7 +121,7 @@ func TestRequestLog_BlazeConnect(t *testing.T) {
 }
 
 func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
-	logPath := useTempRequestLogFile(t)
+	buf := captureRequestLog(t)
 	oldBlazeURL := blazeURL
 	t.Cleanup(func() { UseBlazeURL(oldBlazeURL) })
 
@@ -149,7 +149,7 @@ func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
 	)
 	require.Error(t, err)
 
-	entries := readLogEntries(t, logPath)
+	entries := parseLogEntries(t, buf.String())
 	require.Len(t, entries, 1)
 	require.Equal(t, "WS", entries[0].Method)
 	require.Equal(t, "wss://a.invalid", entries[0].Path)

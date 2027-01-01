@@ -28,92 +28,20 @@ type requestLogEntry struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 
-type requestFileLogger struct {
-	path      string
-	sem       chan struct{}
-	done      chan struct{}
-	closeOnce sync.Once
-	file      *os.File
-	closed    bool
-}
-
 var (
-	errLoggerClosed    = errors.New("request logger closed")
-	errFileLockBusy    = errors.New("request log file lock busy")
-	errFileLockTimeout = errors.New("request log file lock timeout")
-
-	requestLogLockTimeout = 50 * time.Millisecond
-
-	requestLogger         atomic.Pointer[requestFileLogger]
-	requestLoggerSwitchMu sync.Mutex
+	requestLogEnabled atomic.Bool
+	requestLogMu      sync.Mutex
+	requestLogWriter  io.Writer = os.Stdout
 
 	processPathOnce sync.Once
 	processPathVal  string
 )
 
-// UseRequestLogFile writes a JSON Lines log entry for every REST request made
-// through the SDK's HTTP client and every Blaze WebSocket handshake to path.
-// Multiple processes may safely write to the same file. Pass an empty string to
-// disable request logging.
-func UseRequestLogFile(path string) error {
-	requestLoggerSwitchMu.Lock()
-	defer requestLoggerSwitchMu.Unlock()
-
-	if path == "" {
-		if prev := requestLogger.Swap(nil); prev != nil {
-			return prev.close()
-		}
-		return nil
-	}
-
-	if abs, err := filepath.Abs(path); err == nil && abs != "" {
-		path = abs
-	}
-
-	f, err := openRequestLogFile(path)
-	if err != nil {
-		return err
-	}
-
-	next := &requestFileLogger{
-		path: path,
-		sem:  make(chan struct{}, 1),
-		done: make(chan struct{}),
-		file: f,
-	}
-
-	if prev := requestLogger.Swap(next); prev != nil {
-		_ = prev.close()
-	}
-
-	return nil
-}
-
-func openRequestLogFile(path string) (*os.File, error) {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
-		}
-	}
-
-	return openAppendFile(path)
-}
-
-func isSameLogFile(path string, f *os.File) (bool, error) {
-	pathInfo, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, err
-	}
-
-	fdInfo, err := f.Stat()
-	if err != nil {
-		return false, err
-	}
-
-	return os.SameFile(pathInfo, fdInfo), nil
+// UseRequestLog enables or disables writing JSON Lines request logs to os.Stdout
+// for REST requests made through the SDK's HTTP client and Blaze WebSocket handshakes.
+// Request logging is disabled by default.
+func UseRequestLog(enabled bool) {
+	requestLogEnabled.Store(enabled)
 }
 
 func writeRequestLogEntry(entry requestLogEntry) {
@@ -123,167 +51,13 @@ func writeRequestLogEntry(entry requestLogEntry) {
 	if err := enc.Encode(entry); err != nil {
 		return
 	}
-	line := buf.Bytes()
 
-	const maxSwitchRetries = 3
-	for range maxSwitchRetries {
-		logger := requestLogger.Load()
-		if logger == nil {
-			return
-		}
-		err := logger.writeLine(line)
-		if errors.Is(err, errLoggerClosed) {
-			continue
-		}
+	requestLogMu.Lock()
+	defer requestLogMu.Unlock()
+	if !requestLogEnabled.Load() || requestLogWriter == nil {
 		return
 	}
-}
-
-func (l *requestFileLogger) acquireSem(deadline time.Time) error {
-	select {
-	case <-l.done:
-		return errLoggerClosed
-	default:
-	}
-
-	select {
-	case l.sem <- struct{}{}:
-		return nil
-	default:
-	}
-
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return errFileLockTimeout
-	}
-
-	timer := time.NewTimer(remaining)
-	defer timer.Stop()
-
-	select {
-	case l.sem <- struct{}{}:
-		return nil
-	case <-l.done:
-		return errLoggerClosed
-	case <-timer.C:
-		return errFileLockTimeout
-	}
-}
-
-func lockFileWithDeadline(f *os.File, deadline time.Time, done <-chan struct{}) error {
-	err := tryLockFile(f)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, errFileLockBusy) {
-		return err
-	}
-
-	backoff := 200 * time.Microsecond
-	const maxBackoff = 2 * time.Millisecond
-
-	timer := time.NewTimer(0)
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
-	defer timer.Stop()
-
-	for {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return errFileLockTimeout
-		}
-
-		wait := min(backoff, remaining)
-		timer.Reset(wait)
-
-		select {
-		case <-done:
-			return errLoggerClosed
-		case <-timer.C:
-		}
-
-		if backoff < maxBackoff {
-			backoff = min(backoff*2, maxBackoff)
-		}
-
-		err := tryLockFile(f)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, errFileLockBusy) {
-			return err
-		}
-	}
-}
-
-func (l *requestFileLogger) writeLine(line []byte) error {
-	deadline := time.Now().Add(requestLogLockTimeout)
-	if err := l.acquireSem(deadline); err != nil {
-		return err
-	}
-	defer func() { <-l.sem }()
-
-	if l.closed {
-		return errLoggerClosed
-	}
-
-	const maxReopenAttempts = 3
-	for range maxReopenAttempts {
-		if l.file == nil {
-			f, err := openRequestLogFile(l.path)
-			if err != nil {
-				return err
-			}
-			l.file = f
-		}
-
-		if err := lockFileWithDeadline(l.file, deadline, l.done); err != nil {
-			if !errors.Is(err, errFileLockTimeout) && !errors.Is(err, errLoggerClosed) {
-				_ = l.file.Close()
-				l.file = nil
-			}
-			return err
-		}
-
-		same, err := isSameLogFile(l.path, l.file)
-		if err != nil || !same {
-			_ = unlockFile(l.file)
-			_ = l.file.Close()
-			l.file = nil
-			continue
-		}
-
-		_, writeErr := l.file.Write(line)
-		_ = unlockFile(l.file)
-		if writeErr != nil {
-			_ = l.file.Close()
-			l.file = nil
-		}
-		return writeErr
-	}
-
-	return errors.New("request log file rotated repeatedly")
-}
-
-func (l *requestFileLogger) close() error {
-	l.closeOnce.Do(func() {
-		close(l.done)
-	})
-
-	l.sem <- struct{}{}
-	defer func() { <-l.sem }()
-
-	l.closed = true
-	if l.file == nil {
-		return nil
-	}
-	err := l.file.Close()
-	l.file = nil
-	return err
+	_, _ = requestLogWriter.Write(buf.Bytes())
 }
 
 func currentProcessPath() string {
@@ -304,7 +78,7 @@ func currentProcessPath() string {
 }
 
 func logRequestSuccess(resp *resty.Response) {
-	if requestLogger.Load() == nil || resp == nil {
+	if !requestLogEnabled.Load() || resp == nil {
 		return
 	}
 
@@ -327,7 +101,7 @@ func logRequestSuccess(resp *resty.Response) {
 }
 
 func logRequestError(req *resty.Request, err error) {
-	if requestLogger.Load() == nil {
+	if !requestLogEnabled.Load() {
 		return
 	}
 
@@ -387,7 +161,7 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 }
 
 func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error) {
-	if requestLogger.Load() == nil {
+	if !requestLogEnabled.Load() {
 		return
 	}
 
