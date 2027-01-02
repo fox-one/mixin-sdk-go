@@ -86,11 +86,13 @@ func TestRequestLog_BlazeConnectErrorLevel(t *testing.T) {
 	}
 
 	entries := parseLogEntries(t, buf.String())
+	wantUA := httpClient.Header.Get("User-Agent")
 
 	// Entry 1: Mixin 401 JSON error
 	require.Equal(t, "WS", entries[0].Method)
 	require.Equal(t, errJSONURL, entries[0].Path)
 	require.Equal(t, "blaze-401", entries[0].RequestID)
+	require.Equal(t, wantUA, entries[0].UserAgent)
 	require.Equal(t, http.StatusUnauthorized, entries[0].Status)
 	require.Equal(t, Unauthorized, entries[0].MixinErrorCode)
 	require.Equal(t, "Unauthorized.", entries[0].MixinErrorMessage)
@@ -99,6 +101,7 @@ func TestRequestLog_BlazeConnectErrorLevel(t *testing.T) {
 	require.Equal(t, "WS", entries[1].Method)
 	require.Equal(t, errHTMLURL, entries[1].Path)
 	require.Equal(t, "blaze-502", entries[1].RequestID)
+	require.Equal(t, wantUA, entries[1].UserAgent)
 	require.Equal(t, http.StatusBadGateway, entries[1].Status)
 	require.Zero(t, entries[1].MixinErrorCode)
 	require.NotEmpty(t, entries[1].MixinErrorMessage)
@@ -107,6 +110,7 @@ func TestRequestLog_BlazeConnectErrorLevel(t *testing.T) {
 	require.Equal(t, "WS", entries[2].Method)
 	require.Equal(t, closedURL, entries[2].Path)
 	require.Equal(t, "blaze-net-err", entries[2].RequestID)
+	require.Equal(t, wantUA, entries[2].UserAgent)
 	require.Zero(t, entries[2].Status)
 	require.Zero(t, entries[2].MixinErrorCode)
 	require.NotEmpty(t, entries[2].MixinErrorMessage)
@@ -145,6 +149,8 @@ func TestRequestLog_BlazeConnectAllLevel(t *testing.T) {
 	require.Equal(t, "WS", entries[0].Method)
 	require.Equal(t, wsURL, entries[0].Path)
 	require.Equal(t, "blaze-all-ok", entries[0].RequestID)
+	require.Equal(t, httpClient.Header.Get("User-Agent"), entries[0].UserAgent)
+	require.NotEmpty(t, entries[0].UserAgent)
 	require.Equal(t, http.StatusSwitchingProtocols, entries[0].Status)
 	require.Nil(t, entries[0].DurationMs)
 	require.Zero(t, entries[0].MixinErrorCode)
@@ -185,6 +191,64 @@ func TestRequestLog_BlazeURLSwitchDuringHandshake(t *testing.T) {
 	require.Equal(t, "WS", entries[0].Method)
 	require.Equal(t, "wss://a.invalid", entries[0].Path)
 	require.Equal(t, "blaze-route-switch", entries[0].RequestID)
+	require.Equal(t, httpClient.Header.Get("User-Agent"), entries[0].UserAgent)
 	require.Equal(t, http.StatusBadGateway, entries[0].Status)
 	require.Nil(t, entries[0].DurationMs)
+}
+
+func TestRequestLog_BlazeUserAgent(t *testing.T) {
+	buf := captureRequestLog(t, RequestLogAll)
+	oldBlazeURL := blazeURL
+	oldAgent := httpClient.Header.Get("User-Agent")
+	t.Cleanup(func() {
+		UseBlazeURL(oldBlazeURL)
+		httpClient.SetHeader("User-Agent", oldAgent)
+	})
+
+	var receivedUAs []string
+	wsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedUAs = append(receivedUAs, r.Header.Get("User-Agent"))
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"Mixin-Blaze-1"}})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		_, _, _ = conn.Read(r.Context())
+	}))
+	defer wsSrv.Close()
+	UseBlazeURL("ws" + strings.TrimPrefix(wsSrv.URL, "http"))
+
+	client := NewFromAccessToken("token")
+
+	// 1. Default UA
+	conn, err := connectMixinBlaze(WithRequestID(context.Background(), "blaze-ua-default"), client, func() {})
+	require.NoError(t, err)
+	_ = conn.CloseNow()
+
+	// 2. Global override via UseUserAgent
+	UseUserAgent("CustomBlazeGlobal/1.0")
+	conn, err = connectMixinBlaze(WithRequestID(context.Background(), "blaze-ua-global"), client, func() {})
+	require.NoError(t, err)
+	_ = conn.CloseNow()
+
+	// 3. Per-handshake override via BlazeOption
+	conn, err = connectMixinBlaze(WithRequestID(context.Background(), "blaze-ua-opt"), client, func() {}, func(opts *websocket.DialOptions) {
+		opts.HTTPHeader.Set("User-Agent", "CustomBlazeOpt/2.0")
+	})
+	require.NoError(t, err)
+	_ = conn.CloseNow()
+
+	lines := parseLogLines(t, buf.String())
+	require.Len(t, lines, 3)
+	require.Len(t, receivedUAs, 3)
+
+	wantUAs := []string{oldAgent, "CustomBlazeGlobal/1.0", "CustomBlazeOpt/2.0"}
+	entries := parseLogEntries(t, buf.String())
+	for i, wantUA := range wantUAs {
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[i]), &raw))
+		require.Equal(t, wantUA, raw["user_agent"])
+		require.Equal(t, wantUA, entries[i].UserAgent)
+		require.Equal(t, wantUA, receivedUAs[i])
+	}
 }

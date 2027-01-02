@@ -25,6 +25,7 @@ func connectMixinBlaze(ctx context.Context, s Signer, onPong func(), opts ...Bla
 	if header.Get("User-Agent") == "" {
 		header.Set("User-Agent", httpClient.Header.Get("User-Agent"))
 	}
+	userAgent := header.Get("User-Agent")
 	requestID := ensureRequestID(ctx, header)
 	token := s.SignToken(SignRaw("GET", "/", nil), requestID, time.Minute)
 	header.Set("Authorization", "Bearer "+token)
@@ -40,7 +41,7 @@ func connectMixinBlaze(ctx context.Context, s Signer, onPong func(), opts ...Bla
 
 	targetURL := blazeURL
 	conn, resp, err := websocket.Dial(ctx, targetURL, dialOpts)
-	logBlazeConnect(targetURL, requestID, resp, err)
+	logBlazeConnect(targetURL, requestID, userAgent, resp, err)
 	if err != nil {
 		return nil, err
 	}

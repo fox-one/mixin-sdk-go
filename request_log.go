@@ -34,6 +34,7 @@ type requestLogEntry struct {
 	Method            string `json:"method"`
 	Path              string `json:"path"`
 	RequestID         string `json:"request_id"`
+	UserAgent         string `json:"user_agent,omitempty"`
 	Status            int    `json:"status"`
 	DurationMs        *int64 `json:"duration_ms,omitempty"`
 	MixinErrorCode    int    `json:"mixin_error_code,omitempty"`
@@ -200,12 +201,13 @@ func buildRequestLogEntry(req *resty.Request, resp *resty.Response) requestLogEn
 		Method:     extractRequestMethod(req),
 		Path:       extractRequestPath(req),
 		RequestID:  extractRequestIDFromRequest(req),
+		UserAgent:  extractRequestUserAgent(req),
 		Status:     status,
 		DurationMs: &durationMs,
 	}
 }
 
-func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error) {
+func logBlazeConnect(targetURL, requestID, userAgent string, resp *http.Response, err error) {
 	level := currentRequestLogLevel()
 	if level == RequestLogOff || (err == nil && level < RequestLogAll) {
 		return
@@ -225,6 +227,7 @@ func logBlazeConnect(targetURL, requestID string, resp *http.Response, err error
 		Method:    "WS",
 		Path:      targetURL,
 		RequestID: requestID,
+		UserAgent: userAgent,
 		Status:    status,
 	}
 
@@ -292,6 +295,18 @@ func extractRequestIDFromRequest(req *resty.Request) string {
 		return id
 	}
 	return ""
+}
+
+func extractRequestUserAgent(req *resty.Request) string {
+	if req == nil {
+		return ""
+	}
+	if req.RawRequest != nil {
+		if ua := req.RawRequest.Header.Get("User-Agent"); ua != "" {
+			return ua
+		}
+	}
+	return req.Header.Get("User-Agent")
 }
 
 func extractMixinError(body []byte) (*Error, error) {
