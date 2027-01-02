@@ -214,6 +214,8 @@ func TestRequestLog_AllLevelLogsSuccessAndOmitsErrorFields(t *testing.T) {
 	require.Equal(t, http.MethodGet, e.Method)
 	require.Equal(t, "/safe/outputs?limit=10&state=unspent", e.Path)
 	require.Equal(t, "req-all-ok", e.RequestID)
+	require.Equal(t, httpClient.Header.Get("User-Agent"), e.UserAgent)
+	require.NotEmpty(t, e.UserAgent)
 	require.Equal(t, http.StatusOK, e.Status)
 	require.NotNil(t, e.DurationMs)
 	require.GreaterOrEqual(t, *e.DurationMs, int64(5))
@@ -260,6 +262,7 @@ func TestRequestLog_MixinErrorOnHTTP200AndQueryParams(t *testing.T) {
 	require.Equal(t, http.MethodGet, e.Method)
 	require.Equal(t, "/safe/outputs?limit=100&state=unspent", e.Path)
 	require.Equal(t, "req-mixin-err", e.RequestID)
+	require.Equal(t, httpClient.Header.Get("User-Agent"), e.UserAgent)
 	require.Equal(t, http.StatusOK, e.Status)
 	require.NotNil(t, e.DurationMs)
 	require.GreaterOrEqual(t, *e.DurationMs, int64(5))
@@ -382,6 +385,7 @@ func TestRequestLog_TransportError(t *testing.T) {
 	require.Equal(t, http.MethodPost, e.Method)
 	require.Equal(t, "/safe/outputs?limit=5", e.Path)
 	require.Equal(t, "req-net-err", e.RequestID)
+	require.Equal(t, httpClient.Header.Get("User-Agent"), e.UserAgent)
 	require.Zero(t, e.Status)
 	require.Zero(t, e.MixinErrorCode)
 	require.Contains(t, e.MixinErrorMessage, "connection refused")
@@ -481,4 +485,50 @@ func TestRequestLogStderrHelper(t *testing.T) {
 	client := NewFromAccessToken("token")
 	require.NoError(t, client.Get(WithRequestID(context.Background(), "env-stderr-ok"), "/ok", nil, nil))
 	require.Error(t, client.Get(WithRequestID(context.Background(), "env-stderr-fail"), "/fail", map[string]string{"k": "v"}, nil))
+}
+
+func TestRequestLog_UserAgent(t *testing.T) {
+	oldAgent := httpClient.Header.Get("User-Agent")
+	t.Cleanup(func() {
+		httpClient.SetHeader("User-Agent", oldAgent)
+	})
+
+	var receivedUAs []string
+	setupTestAPIHost(t, func(w http.ResponseWriter, r *http.Request) {
+		receivedUAs = append(receivedUAs, r.Header.Get("User-Agent"))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(xRequestID, r.Header.Get(xRequestID))
+		_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+	})
+	buf := captureRequestLog(t, RequestLogAll)
+
+	client := NewFromAccessToken("token")
+
+	// 1. Default UA
+	require.NoError(t, client.Get(WithRequestID(context.Background(), "ua-default"), "/ok", nil, nil))
+
+	// 2. Global override via UseUserAgent
+	UseUserAgent("CustomApp/1.0")
+	require.NoError(t, client.Get(WithRequestID(context.Background(), "ua-global"), "/ok", nil, nil))
+
+	// 3. Per-request override
+	resp, err := Request(WithRequestID(context.Background(), "ua-per-req")).
+		SetHeader("User-Agent", "PerRequest/2.0").
+		Get("/ok")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode())
+
+	lines := parseLogLines(t, buf.String())
+	require.Len(t, lines, 3)
+	require.Len(t, receivedUAs, 3)
+
+	wantUAs := []string{oldAgent, "CustomApp/1.0", "PerRequest/2.0"}
+	entries := parseLogEntries(t, buf.String())
+	for i, wantUA := range wantUAs {
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal([]byte(lines[i]), &raw))
+		require.Equal(t, wantUA, raw["user_agent"])
+		require.Equal(t, wantUA, entries[i].UserAgent)
+		require.Equal(t, wantUA, receivedUAs[i])
+	}
 }
