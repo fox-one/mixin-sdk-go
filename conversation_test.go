@@ -41,7 +41,7 @@ func TestConversation(t *testing.T) {
 			ConversationID: id,
 			MessageID:      newUUID(),
 			Category:       MessageCategoryPlainText,
-			Data:           base64.StdEncoding.EncodeToString([]byte("hello mixin-sdk-go")),
+			DataBase64:     base64.RawURLEncoding.EncodeToString([]byte("hello mixin-sdk-go")),
 		}
 
 		require.Nil(t, c.SendMessage(ctx, req), "send message")
@@ -55,7 +55,7 @@ func TestConversation(t *testing.T) {
 			MessageID:      newUUID(),
 			RecipientID:    me.App.CreatorID,
 			Category:       MessageCategoryPlainText,
-			Data:           base64.StdEncoding.EncodeToString([]byte("1")),
+			DataBase64:     base64.RawURLEncoding.EncodeToString([]byte("1")),
 		})
 
 		requests = append(requests, &MessageRequest{
@@ -63,7 +63,7 @@ func TestConversation(t *testing.T) {
 			MessageID:      newUUID(),
 			RecipientID:    me.App.CreatorID,
 			Category:       MessageCategoryPlainText,
-			Data:           base64.StdEncoding.EncodeToString([]byte("2")),
+			DataBase64:     base64.RawURLEncoding.EncodeToString([]byte("2")),
 		})
 
 		require.Nil(t, c.SendMessages(ctx, requests), "send messages")

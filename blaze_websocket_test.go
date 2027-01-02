@@ -172,3 +172,200 @@ func TestSignedRequestHeaders(t *testing.T) {
 	})
 	check("Custom", override)
 }
+
+type recordingBlazeListener struct {
+	onMessage func(context.Context, *MessageView, string) error
+	onAck     func(context.Context, *MessageView, string) error
+}
+
+func (l *recordingBlazeListener) OnMessage(ctx context.Context, msg *MessageView, userID string) error {
+	if l.onMessage != nil {
+		return l.onMessage(ctx, msg, userID)
+	}
+	return nil
+}
+
+func (l *recordingBlazeListener) OnAckReceipt(ctx context.Context, msg *MessageView, userID string) error {
+	if l.onAck != nil {
+		return l.onAck(ctx, msg, userID)
+	}
+	return nil
+}
+
+func TestLoopBlazeMessageIsolation(t *testing.T) {
+	receiverPub, receiverKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	receiverSessionID := newUUID()
+	receiverClient, err := NewFromKeystore(&Keystore{
+		ClientID:   newUUID(),
+		SessionID:  receiverSessionID,
+		PrivateKey: base64.RawURLEncoding.EncodeToString(receiverKey),
+	})
+	require.NoError(t, err)
+
+	_, senderKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	senderClient, err := NewFromKeystore(&Keystore{
+		ClientID:   newUUID(),
+		SessionID:  newUUID(),
+		PrivateKey: base64.RawURLEncoding.EncodeToString(senderKey),
+	})
+	require.NoError(t, err)
+
+	curvePub, err := publicKeyToCurve25519(receiverPub)
+	require.NoError(t, err)
+	sessions := []*Session{{
+		SessionID: receiverSessionID,
+		PublicKey: base64.RawURLEncoding.EncodeToString(curvePub),
+	}}
+
+	encReq := &MessageRequest{
+		Category:   MessageCategoryPlainText,
+		DataBase64: base64.RawURLEncoding.EncodeToString([]byte("secret-payload")),
+	}
+	require.NoError(t, senderClient.EncryptMessageRequest(encReq, sessions))
+	require.Equal(t, "ENCRYPTED_TEXT", encReq.Category)
+
+	plainData := base64.RawURLEncoding.EncodeToString([]byte("plain-payload"))
+	first := blazeFrame(t, `{"id":"frame-1","action":"CREATE_MESSAGE","data":{`+
+		`"conversation_id":"conv-1",`+
+		`"user_id":"user-1",`+
+		`"message_id":"msg-1",`+
+		`"category":"ENCRYPTED_TEXT",`+
+		`"data_base64":"`+encReq.DataBase64+`",`+
+		`"representative_id":"rep-1",`+
+		`"quote_message_id":"quote-1",`+
+		`"status":"SENT",`+
+		`"source":"CREATE_MESSAGE",`+
+		`"created_at":"2026-01-01T00:00:00Z",`+
+		`"updated_at":"2026-01-01T00:00:01Z"`+
+		`}}`)
+	second := blazeFrame(t, `{"id":"frame-2","action":"CREATE_MESSAGE","data":{`+
+		`"message_id":"msg-2",`+
+		`"category":"PLAIN_TEXT",`+
+		`"data_base64":"`+plainData+`"`+
+		`}}`)
+
+	serveBlaze(t, "Mixin-Blaze-1", func(r *http.Request, conn *websocket.Conn, _ BlazeMessage) {
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, first))
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, second))
+		_, _, _ = conn.Read(r.Context())
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var received []*MessageView
+	err = receiverClient.LoopBlaze(ctx, BlazeListenFunc(func(_ context.Context, msg *MessageView, _ string) error {
+		received = append(received, msg)
+		msg.Ack()
+		if len(received) == 2 {
+			cancel()
+		}
+		return nil
+	}))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, received, 2)
+	require.NotSame(t, received[0], received[1], "each message must have its own MessageView instance")
+
+	// Frame 1 remains intact after Frame 2 is processed.
+	msg1 := received[0]
+	require.Equal(t, "conv-1", msg1.ConversationID)
+	require.Equal(t, "user-1", msg1.UserID)
+	require.Equal(t, "msg-1", msg1.MessageID)
+	require.Equal(t, MessageCategoryPlainText, msg1.Category)
+	decoded1, err := base64.RawURLEncoding.DecodeString(msg1.DataBase64)
+	require.NoError(t, err)
+	require.Equal(t, "secret-payload", string(decoded1))
+	require.Equal(t, "rep-1", msg1.RepresentativeID)
+	require.Equal(t, "quote-1", msg1.QuoteMessageID)
+	require.Equal(t, MessageStatusSent, msg1.Status)
+	require.Equal(t, "CREATE_MESSAGE", msg1.Source)
+	require.False(t, msg1.CreatedAt.IsZero())
+	require.False(t, msg1.UpdatedAt.IsZero())
+
+	// Frame 2 must not inherit any omitted fields from Frame 1.
+	msg2 := received[1]
+	require.Equal(t, "msg-2", msg2.MessageID)
+	require.Equal(t, MessageCategoryPlainText, msg2.Category)
+	require.Equal(t, plainData, msg2.DataBase64)
+	require.Empty(t, msg2.ConversationID)
+	require.Empty(t, msg2.UserID)
+	require.Empty(t, msg2.RepresentativeID)
+	require.Empty(t, msg2.QuoteMessageID)
+	require.Empty(t, msg2.Status)
+	require.Empty(t, msg2.Source)
+	require.True(t, msg2.CreatedAt.IsZero())
+	require.True(t, msg2.UpdatedAt.IsZero())
+}
+
+func TestLoopBlazeAckReceiptAndFrameIsolation(t *testing.T) {
+	msgData := base64.RawURLEncoding.EncodeToString([]byte("hello"))
+	createFrame := blazeFrame(t, `{"id":"f-1","action":"CREATE_MESSAGE","data":{`+
+		`"conversation_id":"conv-1",`+
+		`"user_id":"user-1",`+
+		`"message_id":"msg-1",`+
+		`"category":"PLAIN_TEXT",`+
+		`"data_base64":"`+msgData+`",`+
+		`"representative_id":"rep-1",`+
+		`"quote_message_id":"quote-1",`+
+		`"status":"SENT",`+
+		`"source":"CREATE_MESSAGE",`+
+		`"created_at":"2026-01-01T00:00:00Z",`+
+		`"updated_at":"2026-01-01T00:00:01Z"`+
+		`}}`)
+	listRespFrame := blazeFrame(t, `{"id":"f-2","action":"LIST_PENDING_MESSAGES"}`)
+	emptyCreateFrame := blazeFrame(t, `{"id":"f-3","action":"CREATE_MESSAGE"}`)
+	ackFrame := blazeFrame(t, `{"id":"f-4","action":"ACKNOWLEDGE_MESSAGE_RECEIPT","data":{`+
+		`"message_id":"ack-1",`+
+		`"status":"READ",`+
+		`"updated_at":"2026-01-01T00:00:05Z"`+
+		`}}`)
+
+	serveBlaze(t, "Mixin-Blaze-1", func(r *http.Request, conn *websocket.Conn, _ BlazeMessage) {
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, createFrame))
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, listRespFrame))
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, emptyCreateFrame))
+		assert.NoError(t, conn.Write(r.Context(), websocket.MessageBinary, ackFrame))
+		_, _, _ = conn.Read(r.Context())
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var messages []*MessageView
+	var acks []*MessageView
+	err := NewFromAccessToken("test-token").LoopBlaze(ctx, &recordingBlazeListener{
+		onMessage: func(_ context.Context, msg *MessageView, _ string) error {
+			messages = append(messages, msg)
+			msg.Ack()
+			return nil
+		},
+		onAck: func(_ context.Context, msg *MessageView, _ string) error {
+			acks = append(acks, msg)
+			cancel()
+			return nil
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, messages, 1, "frames without data must not replay the previous BlazeMessage.Data")
+	require.Len(t, acks, 1)
+	require.NotSame(t, messages[0], acks[0])
+
+	ack := acks[0]
+	require.Equal(t, "ack-1", ack.MessageID)
+	require.Equal(t, MessageStatusRead, ack.Status)
+	require.False(t, ack.UpdatedAt.IsZero())
+	require.Empty(t, ack.ConversationID)
+	require.Empty(t, ack.UserID)
+	require.Empty(t, ack.Category)
+	require.Empty(t, ack.DataBase64)
+	require.Empty(t, ack.RepresentativeID)
+	require.Empty(t, ack.QuoteMessageID)
+	require.Empty(t, ack.Source)
+	require.True(t, ack.CreatedAt.IsZero())
+
+	// First message was not mutated by the subsequent ack frame.
+	require.Equal(t, "msg-1", messages[0].MessageID)
+	require.Equal(t, msgData, messages[0].DataBase64)
+}
