@@ -38,8 +38,7 @@ type MessageView struct {
 	UserID         string `json:"user_id"`
 	MessageID      string `json:"message_id"`
 	Category       string `json:"category"`
-	Data           string `json:"data"`
-	// DataBase64 is same as Data but encoded by base64.RawURLEncoding
+	// DataBase64 is the message payload encoded by base64.RawURLEncoding
 	DataBase64       string    `json:"data_base64"`
 	RepresentativeID string    `json:"representative_id"`
 	QuoteMessageID   string    `json:"quote_message_id"`
@@ -50,12 +49,6 @@ type MessageView struct {
 
 	// ack status
 	ack bool
-}
-
-func (m *MessageView) reset() {
-	m.ack = false
-	m.RepresentativeID = ""
-	m.QuoteMessageID = ""
 }
 
 // Ack mark messageView as acked
@@ -120,15 +113,11 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 	})
 
 	g.Go(func() error {
-		var (
-			blazeMessage BlazeMessage
-			message      MessageView
-		)
-
 		readTimer = time.AfterFunc(pongWait, func() { cancel(context.DeadlineExceeded) })
 		defer readTimer.Stop()
 
 		for {
+			var blazeMessage BlazeMessage
 			readTimer.Reset(pongWait)
 			err := readBinaryBlazeMessage(ctx, conn, &blazeMessage)
 			readTimer.Stop()
@@ -140,7 +129,7 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 				return err
 			}
 
-			message.reset()
+			var message MessageView
 			if err := json.Unmarshal(blazeMessage.Data, &message); err != nil {
 				continue
 			}
@@ -158,7 +147,6 @@ func (c *Client) LoopBlaze(ctx context.Context, listener BlazeListener, opts ...
 
 				message.Category = DecryptMessageCategory(message.Category)
 				message.DataBase64 = base64.RawURLEncoding.EncodeToString(rawData)
-				message.Data = base64.StdEncoding.EncodeToString(rawData)
 			}
 
 			switch blazeMessage.Action {

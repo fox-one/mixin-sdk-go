@@ -18,7 +18,7 @@ func TestClient_LoopBlaze(t *testing.T) {
 	defer cancel()
 
 	err = c.LoopBlaze(ctx, BlazeListenFunc(func(ctx context.Context, msg *MessageView, userID string) error {
-		t.Log(msg.Category, msg.Data)
+		t.Log(msg.Category, msg.DataBase64)
 		return nil
 	}))
 

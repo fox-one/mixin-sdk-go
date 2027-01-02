@@ -42,14 +42,6 @@ func DecryptMessageCategory(category string) string {
 	return strings.ReplaceAll(category, encryptedCategoryLabel, plainCategoryLabel)
 }
 
-func dumpRawData(req *MessageRequest) ([]byte, error) {
-	if req.DataBase64 != "" {
-		return base64.RawURLEncoding.DecodeString(req.DataBase64)
-	}
-
-	return base64.StdEncoding.DecodeString(req.Data)
-}
-
 func (c *Client) EncryptMessageRequest(req *MessageRequest, sessions []*Session) error {
 	if plain := IsPlainMessageCategory(req.Category); !plain {
 		return nil
@@ -59,7 +51,7 @@ func (c *Client) EncryptMessageRequest(req *MessageRequest, sessions []*Session)
 		return nil
 	}
 
-	data, err := dumpRawData(req)
+	data, err := base64.RawURLEncoding.DecodeString(req.DataBase64)
 	if err != nil {
 		return err
 	}
@@ -69,7 +61,6 @@ func (c *Client) EncryptMessageRequest(req *MessageRequest, sessions []*Session)
 		return err
 	}
 
-	req.Data = ""
 	req.DataBase64 = base64.RawURLEncoding.EncodeToString(encryptedData)
 	req.Category = EncryptMessageCategory(req.Category)
 

@@ -64,7 +64,7 @@ func main() {
 		RecipientID:    receiptID,
 		MessageID:      mixin.RandomTraceID(),
 		Category:       mixin.MessageCategoryPlainText,
-		Data:           base64.StdEncoding.EncodeToString([]byte(*text)),
+		DataBase64:     base64.RawURLEncoding.EncodeToString([]byte(*text)),
 	}
 
 	if err := client.EncryptMessageRequest(req, sessions); err != nil {

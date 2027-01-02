@@ -160,8 +160,7 @@ type (
 		RecipientID    string `json:"recipient_id"`
 		MessageID      string `json:"message_id"`
 		Category       string `json:"category"`
-		Data           string `json:"data,omitempty"`
-		// DataBase64 is same as Data but encoded by base64.RawURLEncoding
+		// DataBase64 is the message payload encoded by base64.RawURLEncoding
 		DataBase64       string `json:"data_base64,omitempty"`
 		RepresentativeID string `json:"representative_id,omitempty"`
 		QuoteMessageID   string `json:"quote_message_id,omitempty"`
